@@ -66,7 +66,7 @@ interface BleDeviceLike {
   };
 }
 
-interface NavigatorWithHardware extends Navigator {
+interface NavigatorWithHardware extends Omit<Navigator, "bluetooth"> {
   bluetooth?: {
     requestDevice: (opts: {
       acceptAllDevices: boolean;
@@ -267,18 +267,148 @@ export function getPresetById(id: string): SimulatorPreset {
   return preset;
 }
 
-// Universal Web Bluetooth Inspector (connects to ANY BLE smart light, plug, wearable, sensor, or OBD-II adapter)
+let activeNativeBleDeviceId: string | null = null;
+
+function isIosWebEnvironment(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+// Universal BLE Inspector: uses native CoreBluetooth / Android BLE in Capacitor apps,
+// and Web Bluetooth in Chrome/Edge/Bluefy browsers.
 export async function connectBleHardware(): Promise<HardwareConnectionResult> {
+  // 1. Native iOS / Android Capacitor app path (real CoreBluetooth & Android BLE)
+  try {
+    const { Capacitor } = await import("@capacitor/core");
+    if (Capacitor.isNativePlatform()) {
+      const { BleClient } = await import("@capacitor-community/bluetooth-le");
+      await BleClient.initialize({ androidNeverForLocation: true });
+      const start = performance.now();
+      const device = await BleClient.requestDevice({
+        optionalServices: [
+          "0000180f-0000-1000-8000-00805f9b34fb",
+          "0000180a-0000-1000-8000-00805f9b34fb",
+          ...BLE_STANDARD_AND_IOT_SERVICES.slice(4),
+        ],
+      });
+      await BleClient.connect(device.deviceId);
+      activeNativeBleDeviceId = device.deviceId;
+
+      const discoveredServices: string[] = [];
+      let batteryPct: number | null = null;
+      let manufacturer: string | undefined;
+      let model: string | undefined;
+      let firmware: string | undefined;
+      let writableCount = 0;
+
+      try {
+        const services = await BleClient.getServices(device.deviceId);
+        for (const svc of services) {
+          discoveredServices.push(svc.uuid.length > 8 ? `0x${svc.uuid.slice(4, 8).toUpperCase()}` : svc.uuid);
+          for (const ch of svc.characteristics) {
+            if (ch.properties.write || ch.properties.writeWithoutResponse) {
+              writableCount += 1;
+            }
+          }
+        }
+      } catch {
+        // Optional service enumeration
+      }
+
+      try {
+        const val = await BleClient.read(
+          device.deviceId,
+          "0000180f-0000-1000-8000-00805f9b34fb",
+          "00002a19-0000-1000-8000-00805f9b34fb"
+        );
+        batteryPct = val.getUint8(0);
+      } catch {
+        // Battery service optional
+      }
+
+      try {
+        const mfrVal = await BleClient.read(
+          device.deviceId,
+          "0000180a-0000-1000-8000-00805f9b34fb",
+          "00002a29-0000-1000-8000-00805f9b34fb"
+        );
+        manufacturer = decodeUtf8(mfrVal);
+      } catch {
+        // Optional
+      }
+
+      try {
+        const modelVal = await BleClient.read(
+          device.deviceId,
+          "0000180a-0000-1000-8000-00805f9b34fb",
+          "00002a24-0000-1000-8000-00805f9b34fb"
+        );
+        model = decodeUtf8(modelVal);
+      } catch {
+        // Optional
+      }
+
+      try {
+        const fwVal = await BleClient.read(
+          device.deviceId,
+          "0000180a-0000-1000-8000-00805f9b34fb",
+          "00002a26-0000-1000-8000-00805f9b34fb"
+        );
+        firmware = decodeUtf8(fwVal);
+      } catch {
+        // Optional
+      }
+
+      const handshakeMs = Math.max(18, Math.round(performance.now() - start));
+      const bleProfile: BleDeviceProfile = {
+        name: device.name || "Bluetooth Device",
+        id: device.deviceId,
+        manufacturer,
+        model,
+        firmware,
+        batteryPct,
+        handshakeMs,
+        services:
+          discoveredServices.length > 0 ? discoveredServices : ["Native BLE GATT"],
+        writableCharacteristics: writableCount,
+        connectedAt: new Date().toISOString(),
+      };
+
+      return {
+        ok: true,
+        deviceName: bleProfile.name,
+        protocol: `Native BLE GATT (${bleProfile.services.slice(0, 2).join(", ")})`,
+        bleProfile,
+      };
+    }
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : "Native Bluetooth pairing cancelled.";
+    return { ok: false, error: msg };
+  }
+
+  // 2. Browser Web Bluetooth path (Chrome / Edge / Android / Bluefy on iOS)
   if (typeof navigator === "undefined" || !("bluetooth" in navigator)) {
+    if (isIosWebEnvironment()) {
+      return {
+        ok: false,
+        error:
+          "Apple Safari & iOS Home Screen web apps block Web Bluetooth. For live Bluetooth on iPhone/iPad, open scan2fix.anchit-tandon.com in the free Bluefy browser (App Store) or use the native signed iOS app — or test anytime with the Simulator.",
+      };
+    }
     return {
       ok: false,
       error:
-        "Web Bluetooth is not supported in this browser. Use Chrome/Edge on Desktop or Android over HTTPS, or use the Live Simulator.",
+        "Web Bluetooth is not supported in this browser. Use Chrome/Edge on Desktop or Android over HTTPS (or Bluefy on iPhone), or use the Live Simulator.",
     };
   }
 
   try {
-    const nav = navigator as NavigatorWithHardware;
+    const nav = navigator as unknown as NavigatorWithHardware;
     if (!nav.bluetooth) {
       return { ok: false, error: "Web Bluetooth API unavailable." };
     }
@@ -386,6 +516,13 @@ export async function connectBleHardware(): Promise<HardwareConnectionResult> {
 export function disconnectBleHardware() {
   if (activeBleDevice?.gatt?.connected) activeBleDevice.gatt.disconnect();
   activeBleDevice = null;
+  if (activeNativeBleDeviceId) {
+    const deviceId = activeNativeBleDeviceId;
+    activeNativeBleDeviceId = null;
+    void import("@capacitor-community/bluetooth-le")
+      .then(({ BleClient }) => BleClient.disconnect(deviceId))
+      .catch(() => undefined);
+  }
 }
 
 export async function connectSerialHardware(
@@ -402,7 +539,7 @@ export async function connectSerialHardware(
   }
 
   try {
-    const nav = navigator as NavigatorWithHardware;
+    const nav = navigator as unknown as NavigatorWithHardware;
     if (!nav.serial) {
       return { ok: false, error: "Web Serial API unavailable." };
     }

@@ -14,7 +14,7 @@ import {
   Wrench,
   Zap,
   MessageCircle,
-  Smartphone,
+  AlertTriangle,
 } from "lucide-react";
 import { useScan2Fix } from "@/context/Scan2FixContext";
 import { SIMULATOR_PRESETS } from "@/lib/diagnostics/catalog";
@@ -29,7 +29,6 @@ const NAV_ITEMS = [
   { href: "/vault", label: "Vault", fullLabel: "Appliance Vault", icon: Archive },
   { href: "/setup", label: "Setup", fullLabel: "Probes & Terminal", icon: Settings2 },
   { href: "/agent", label: "Agent", fullLabel: "Assessment Agent", icon: MessageCircle },
-  { href: "/get", label: "Get", fullLabel: "Get the App", icon: Smartphone },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -37,6 +36,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     connectionStatus,
     transportType,
+    connectionError,
     activePresetId,
     activeAppliance,
     report,
@@ -214,13 +214,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Page Body */}
         <main className="flex-1 px-4 sm:px-6 py-6 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+          {connectionError && (
+            <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>{connectionError}</span>
+            </div>
+          )}
           {children}
         </main>
       </div>
 
       {/* Mobile Bottom Tab Bar */}
       <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-950/95 backdrop-blur-md">
-        <div className="grid grid-cols-9 gap-0.5 px-1 py-1.5">
+        <div className="grid grid-cols-8 gap-0.5 px-1 py-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.href);

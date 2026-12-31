@@ -614,38 +614,42 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const connectBle = useCallback(async () => {
-    setConnectionStatus("connecting");
     setConnectionError(null);
-    if (transportType === "simulator") {
-      setActiveAppliance(makeUnspecifiedAppliance(activeAppliance.category));
-      setChecklist(getDefaultChecklist(activeAppliance.category));
-    }
-    setMetricOverrides({});
-    setSensors(emptyTelemetryFrame());
-    setActiveFaults([]);
-    setAcoustic(null);
-    setLiveSeries([]);
-    try {
-      await disconnectSerialHardware();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not close the serial connection.";
-      setConnectionStatus("disconnected");
-      setTransportType("manual");
-      setDeviceName("No device connected");
-      setProtocol("No device connected");
-      setConnectionError(message);
-      setRawLog((prev) => [...prev.slice(-24), `Serial disconnect failed: ${message}`]);
-      return;
-    }
-    disconnectBleHardware();
     const res = await connectBleHardware();
     if (res.ok && res.bleProfile) {
+      try {
+        await disconnectSerialHardware();
+      } catch {
+        // Ignore serial close errors when switching to BLE
+      }
       setTransportType("ble");
       setConnectionStatus("connected");
       setDeviceName(res.bleProfile.name);
       setProtocol(res.protocol || "BLE GATT");
       setBleProfile(res.bleProfile);
+      setActivePresetId("");
 
+      const bleSensors = emptyTelemetryFrame();
+      bleSensors.BLE_LAT = {
+        id: "BLE_LAT",
+        value: res.bleProfile.handshakeMs,
+        rawFrame: `0x10 ${res.bleProfile.handshakeMs}ms`,
+        supported: true,
+        status: res.bleProfile.handshakeMs <= 250 ? "pass" : res.bleProfile.handshakeMs <= 650 ? "warn" : "fail",
+        timestamp: Date.now(),
+      };
+      if (res.bleProfile.batteryPct !== null && res.bleProfile.batteryPct !== undefined) {
+        bleSensors.BATT_PCT = {
+          id: "BATT_PCT",
+          value: res.bleProfile.batteryPct,
+          rawFrame: `0x0F ${res.bleProfile.batteryPct}%`,
+          supported: true,
+          status: res.bleProfile.batteryPct >= 35 ? "pass" : res.bleProfile.batteryPct >= 20 ? "warn" : "fail",
+          timestamp: Date.now(),
+        };
+      }
+      setSensors(bleSensors);
+      setMetricOverrides({});
       setActiveFaults([]);
       setAcoustic(null);
       setLiveSeries([]);
@@ -659,15 +663,10 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         }`,
       ]);
     } else {
-      setConnectionStatus("disconnected");
-      setTransportType("manual");
-      setDeviceName("No device connected");
-      setProtocol("No device connected");
       setConnectionError(res.error || "BLE pairing failed.");
-      setBleProfile(null);
       setRawLog((prev) => [...prev.slice(-24), `BLE Error: ${res.error}`]);
     }
-  }, [activeAppliance.category, transportType]);
+  }, []);
 
   const connectSerial = useCallback(async () => {
     setConnectionStatus("connecting");

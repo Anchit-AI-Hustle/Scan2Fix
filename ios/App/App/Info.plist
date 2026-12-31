@@ -48,5 +48,13 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Scan2Fix uses Bluetooth LE to connect to smart lights, power meters, sensors, and OBD-II diagnostic adapters.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Scan2Fix uses Bluetooth LE to inspect connected electrical and smart devices.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Scan2Fix uses the microphone for acoustic hum/whine checks and Voice Agent conversations.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan2Fix uses the camera to inspect appliance labels, fault codes, and hardware issues with the Agent.</string>
 </dict>
 </plist>

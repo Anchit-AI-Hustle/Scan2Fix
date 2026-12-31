@@ -1,4 +1,4 @@
-const CACHE_NAME = "scan2fix-v2";
+const CACHE_NAME = "scan2fix-v3";
 const PRECACHE = ["/offline.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
