@@ -2,150 +2,249 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowDownToLine, Check, Copy, ExternalLink, Smartphone } from "lucide-react";
+import { Download, Laptop, Smartphone } from "lucide-react";
 
-type InstallPromptEvent = Event & {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
-};
-
-const ANDROID_APK_URL =
+const APK_DOWNLOAD_URL =
   "https://github.com/Anchit-AI-Hustle/Scan2Fix/releases/download/android-latest/scan2fix.apk";
-const IOS_IPA_URL =
+const IPA_RELEASE_URL =
   "https://github.com/Anchit-AI-Hustle/Scan2Fix/releases/download/ios-latest/scan2fix-unsigned.ipa";
 
+interface PlatformInfo {
+  isIos: boolean;
+  isChromeOnIos: boolean;
+  isInAppBrowser: boolean;
+}
+
+function detectPlatform(): PlatformInfo {
+  if (typeof navigator === "undefined") {
+    return { isIos: false, isChromeOnIos: false, isInAppBrowser: false };
+  }
+  const ua = navigator.userAgent || "";
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isChromeOnIos = isIos && /CriOS/i.test(ua);
+  const isInAppBrowser =
+    isIos &&
+    /FBAN|FBAV|Instagram|Line|WhatsApp|LinkedInApp|Twitter|GSA/i.test(ua);
+  return { isIos, isChromeOnIos, isInAppBrowser };
+}
+
 export default function GetAppPage() {
-  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const siteAddress = "scan2fix.anchit-tandon.com";
+  const [platform, setPlatform] = useState<PlatformInfo>({
+    isIos: false,
+    isChromeOnIos: false,
+    isInAppBrowser: false,
+  });
 
   useEffect(() => {
     let active = true;
-    const handleInstallAvailable = (event: Event) => {
-      event.preventDefault();
-      setInstallPrompt(event as InstallPromptEvent);
-    };
     queueMicrotask(() => {
-      if (!active) return;
-      const standalone = window.matchMedia("(display-mode: standalone)").matches ||
-        ("standalone" in window.navigator && window.navigator.standalone === true);
-      setIsInstalled(standalone);
+      if (active) setPlatform(detectPlatform());
     });
-    window.addEventListener("beforeinstallprompt", handleInstallAvailable);
     return () => {
       active = false;
-      window.removeEventListener("beforeinstallprompt", handleInstallAvailable);
     };
   }, []);
 
-  const install = async () => {
-    if (!installPrompt) return;
-    setActionError(null);
-    try {
-      await installPrompt.prompt();
-      const choice = await installPrompt.userChoice;
-      if (choice.outcome === "accepted") setIsInstalled(true);
-      setInstallPrompt(null);
-    } catch {
-      setActionError("Browser installation could not start. Use the browser menu to install Scan2Fix.");
-    }
-  };
+  const androidCard = (
+    <section
+      key="android"
+      className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-4"
+    >
+      <div className="space-y-1">
+        <span className="inline-block text-[11px] font-bold uppercase tracking-widest text-emerald-400">
+          The easy way
+        </span>
+        <h2 className="text-xl font-bold text-slate-50 flex items-center gap-2">
+          <Smartphone className="w-5 h-5 text-emerald-400" />
+          Android phone
+        </h2>
+        <p className="text-sm text-slate-300 leading-relaxed">
+          Download the Scan2Fix app and install it. It gets its own icon and
+          opens full screen. Works on Android 7 and newer.
+        </p>
+      </div>
 
-  const copyAddress = async () => {
-    setActionError(null);
-    try {
-      await navigator.clipboard.writeText(window.location.origin);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setActionError("Clipboard access is unavailable. Copy the address shown below.");
-    }
-  };
+      <div>
+        <a
+          href={APK_DOWNLOAD_URL}
+          download="scan2fix.apk"
+          type="application/vnd.android.package-archive"
+          className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/20 transition-colors"
+        >
+          <Download className="w-4 h-4" />
+          Download the Android app
+        </a>
+      </div>
 
-  const primaryButtonClass =
-    "inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400";
-  const secondaryButtonClass =
-    "inline-flex items-center gap-2 rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-800";
+      <ol className="list-decimal list-inside space-y-2 text-sm text-slate-300 pt-1">
+        <li>
+          Tap <strong className="text-slate-100">Download the Android app</strong>, then open{" "}
+          <strong className="text-slate-100">scan2fix.apk</strong> when it finishes
+        </li>
+        <li>
+          If Android asks, tap <strong className="text-slate-100">Settings</strong> and turn on{" "}
+          <strong className="text-slate-100">Allow from this source</strong>, then go back
+        </li>
+        <li>
+          Tap <strong className="text-slate-100">Install</strong>, then{" "}
+          <strong className="text-slate-100">Open</strong>
+        </li>
+      </ol>
+
+      <p className="text-xs text-slate-400 leading-relaxed">
+        Android asks once because Scan2Fix is not in the Play Store yet. The app
+        opens the same Scan2Fix as this website, and updates itself with it.
+      </p>
+      <p className="text-xs text-slate-400">
+        Or add it from Chrome:{" "}
+        <Link href="/" className="text-emerald-400 font-semibold underline">
+          open Scan2Fix in Chrome
+        </Link>
+        , tap the <strong className="text-slate-200">⋮ menu</strong>, then{" "}
+        <strong className="text-slate-200">Install app</strong>.
+      </p>
+    </section>
+  );
+
+  const iosCard = (
+    <section
+      key="ios"
+      className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-4"
+    >
+      <div className="space-y-1">
+        <span className="inline-block text-[11px] font-bold uppercase tracking-widest text-emerald-400">
+          The easy way
+        </span>
+        <h2 className="text-xl font-bold text-slate-50 flex items-center gap-2">
+          <Smartphone className="w-5 h-5 text-sky-400" />
+          iPhone and iPad
+        </h2>
+        <p className="text-sm text-slate-300 leading-relaxed">
+          Install Scan2Fix straight from this page. It gets its own icon on your
+          Home Screen and opens full screen. No App Store needed.
+        </p>
+      </div>
+
+      {platform.isChromeOnIos && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 space-y-1">
+          <div className="font-semibold text-amber-100">
+            Open in Safari to install the iPhone profile
+          </div>
+          <p>
+            Chrome on iPhone downloads <code className="text-amber-100">.mobileconfig</code> as a plain file instead of opening iOS Settings. Open{" "}
+            <strong className="text-amber-100">scan2fix.anchit-tandon.com/get</strong> in{" "}
+            <strong>Safari</strong>, then tap <strong>Install the iPhone app</strong>.
+          </p>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <a
+          href="/install/scan2fix.mobileconfig?v=1"
+          className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/20 transition-colors"
+        >
+          <Download className="w-4 h-4" />
+          Install the iPhone app
+        </a>
+        <a
+          href={IPA_RELEASE_URL}
+          download="scan2fix-unsigned.ipa"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-xs border border-slate-700"
+        >
+          Download unsigned .ipa
+        </a>
+      </div>
+
+      <ol className="list-decimal list-inside space-y-2 text-sm text-slate-300 pt-1">
+        <li>
+          Open this page in <strong className="text-slate-100">Safari</strong>, tap{" "}
+          <strong className="text-slate-100">Install the iPhone app</strong>, then{" "}
+          <strong className="text-slate-100">Allow</strong>
+        </li>
+        <li>
+          Open <strong className="text-slate-100">Settings</strong> and tap{" "}
+          <strong className="text-slate-100">Profile Downloaded</strong> near the top
+        </li>
+        <li>
+          Tap <strong className="text-slate-100">Install</strong>, enter your passcode, and tap{" "}
+          <strong className="text-slate-100">Install</strong> again
+        </li>
+        <li>
+          <strong className="text-slate-100">Scan2Fix</strong> is on your Home Screen. Tap it to open
+        </li>
+      </ol>
+
+      <p className="text-xs text-slate-400 leading-relaxed">
+        iPhone will say the profile is <strong className="text-slate-200">not signed</strong>. That is expected,
+        because Scan2Fix is not in the App Store yet. You can remove it any time
+        in Settings → General → VPN &amp; Device Management.
+      </p>
+      <p className="text-xs text-slate-400">
+        Or add it yourself:{" "}
+        <Link href="/" className="text-emerald-400 font-semibold underline">
+          open Scan2Fix in Safari
+        </Link>
+        , tap <strong className="text-slate-200">Share</strong>, then{" "}
+        <strong className="text-slate-200">Add to Home Screen</strong>.
+      </p>
+
+      {platform.isInAppBrowser && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          This page is open inside another app. Tap <strong>•••</strong> and
+          choose <strong>Open in Safari</strong> first: only Safari can install
+          Scan2Fix on your iPhone.
+        </div>
+      )}
+    </section>
+  );
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8">
-      <header className="rounded-3xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-slate-900 to-slate-950 p-6 sm:p-9">
-        <div className="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-400/30 bg-emerald-400/10 text-emerald-300">
-          <Smartphone className="h-6 w-6" />
-        </div>
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">Scan2Fix for mobile</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">Install the diagnostic app</h1>
-        <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">
-          Install Scan2Fix from your browser for camera access, device scanning, repair guidance, and agent conversations.
-          The web app stays up to date without reinstalling.
+    <div className="max-w-2xl mx-auto space-y-5 py-2">
+      <section className="space-y-2 pb-2">
+        <h1 className="text-2xl sm:text-3xl font-bold text-slate-50 tracking-tight">
+          Put Scan2Fix on your phone.
+        </h1>
+        <p className="text-sm text-slate-300 leading-relaxed">
+          Download the app for Android or iPhone and install it in under a
+          minute. Its own icon, full screen, and it keeps itself up to date. No
+          store needed.
         </p>
-      </header>
-
-      <section className="grid gap-5 md:grid-cols-2">
-        <article className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-          <h2 className="text-lg font-semibold text-white">Android</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-400">
-            Recommended: install the web app. Use the APK only if you specifically need the Android wrapper.
-          </p>
-          <div className="mt-5 flex flex-wrap gap-3">
-            {installPrompt ? (
-              <button onClick={() => void install()} className={primaryButtonClass}>
-                <Smartphone className="h-4 w-4" /> Install Scan2Fix
-              </button>
-            ) : isInstalled ? (
-              <span className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-300">
-                <Check className="h-4 w-4" /> Installed
-              </span>
-            ) : (
-              <span className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-300">
-                Chrome: menu, then Install app or Add to Home screen
-              </span>
-            )}
-            <a className={secondaryButtonClass} href={ANDROID_APK_URL}>
-              <ArrowDownToLine className="h-4 w-4" /> Android APK
-            </a>
-          </div>
-          <p className="mt-4 text-xs leading-5 text-amber-300/90">
-            APK builds are unsigned debug previews. Android may warn before installation, and each preview update must be installed manually.
-          </p>
-        </article>
-
-        <article className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-          <h2 className="text-lg font-semibold text-white">iPhone and iPad</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-400">
-            Open this page in Safari, tap Share, then choose Add to Home Screen. The installed web app receives updates from the website.
-          </p>
-          <ol className="mt-4 list-inside list-decimal space-y-2 text-sm text-slate-300">
-            <li>Open this page in Safari.</li>
-            <li>Tap the Share button.</li>
-            <li>Choose Add to Home Screen, then tap Add.</li>
-          </ol>
-          <a className={`${secondaryButtonClass} mt-5`} href={IOS_IPA_URL}>
-            <ArrowDownToLine className="h-4 w-4" /> Unsigned iOS package
-          </a>
-          <p className="mt-4 text-xs leading-5 text-amber-300/90">
-            The IPA is an unsigned build for developers to sign. Installing it requires an Apple signing certificate and provisioning profile.
-          </p>
-        </article>
       </section>
 
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6">
-        <h2 className="text-base font-semibold text-white">Open on another device</h2>
-        <p className="mt-2 text-sm text-slate-400">Copy this address and open it on the phone or tablet you want to use.</p>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <code className="rounded-lg bg-slate-950 px-3 py-2 text-sm text-emerald-300">{siteAddress}</code>
-          <button onClick={() => void copyAddress()} className={secondaryButtonClass} aria-label="Copy website address">
-            {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-            {copied ? "Copied" : "Copy address"}
-          </button>
-          <Link className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white" href="/">
-            Open Scan2Fix <ExternalLink className="h-3.5 w-3.5" />
+      {platform.isIos ? (
+        <>
+          {iosCard}
+          {androidCard}
+        </>
+      ) : (
+        <>
+          {androidCard}
+          {iosCard}
+        </>
+      )}
+
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-2">
+        <h2 className="text-lg font-bold text-slate-50 flex items-center gap-2">
+          <Laptop className="w-5 h-5 text-emerald-400" />
+          Laptop or computer
+        </h2>
+        <p className="text-sm text-slate-300 leading-relaxed">
+          Just open{" "}
+          <Link href="/" className="text-emerald-400 underline font-semibold">
+            scan2fix.anchit-tandon.com
           </Link>
-        </div>
-        {actionError && <p role="alert" className="mt-3 text-sm text-rose-300">{actionError}</p>}
+          . You get the full app with a sidebar. In Chrome or Edge you can also
+          tap the install icon in the address bar.
+        </p>
       </section>
+
+      <p className="text-xs text-slate-500 leading-relaxed px-1">
+        Scan2Fix is not in the Play Store or App Store yet, so it installs
+        straight from this page. Both apps open the same Scan2Fix as this
+        website, always the newest version.
+      </p>
     </div>
   );
 }

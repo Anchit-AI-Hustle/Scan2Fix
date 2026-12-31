@@ -342,6 +342,7 @@ export function computeDiagnosticReport(params: {
         subsystemId: c.subsystemId,
         severity: c.subsystemId === "safety" ? "high" : "medium",
         estimatedCostInr: [300, 1500],
+        checklistItemId: c.id,
         safetyWarning:
           c.safetyNote || "Switch off mains supply before servicing.",
         steps: [c.hint],

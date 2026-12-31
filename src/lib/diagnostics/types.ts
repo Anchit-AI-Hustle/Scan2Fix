@@ -136,6 +136,7 @@ export interface RepairItem {
   subsystemId: string;
   severity: SeverityLevel;
   estimatedCostInr: [number, number];
+  checklistItemId?: string;
   safetyWarning: string;
   steps: string[];
   priorityScore: number;

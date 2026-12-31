@@ -59,4 +59,77 @@ describe("measured diagnostics", () => {
     expect(ghostGlow.diySteps.join(" ")).toMatch(/licensed electrician/i);
     expect(ghostGlow.diySteps.join(" ")).not.toMatch(/install.*capacitor|neon tester/i);
   });
+
+  it("resolves every reported fault and telemetry anomaly across all simulator presets", async () => {
+    const { SIMULATOR_PRESETS } = await import("./catalog");
+    const { getFaultFixResolution, makeNormalAcousticSample } = await import("./fixes");
+    const { generateSimulatedFrame } = await import("../hardware/transport");
+
+    for (const preset of SIMULATOR_PRESETS) {
+      let overrides: Partial<Record<string, number>> = {};
+      let frame = generateSimulatedFrame(preset, preset.category, 1, overrides);
+      let faults = preset.faultCodes.map((c) => lookupFaultCode(c, preset.category));
+      const checklist = getDefaultChecklist(preset.category);
+      let acoustic = {
+        timestamp: Date.now(),
+        peakHz: preset.acousticPeakHz,
+        rmsDb: preset.acousticRmsDb,
+        anomalyScore: preset.acousticVerdict === "normal" ? 12 : 64,
+        verdict: preset.acousticVerdict,
+        notes: "initial",
+      };
+
+      const before = computeDiagnosticReport({
+        applianceId: preset.id,
+        applianceName: preset.defaultAppliance.name,
+        applianceCategory: preset.category,
+        transportUsed: "simulator",
+        protocol: "sim",
+        sensors: frame.sensors,
+        activeFaults: faults,
+        checklist,
+        acoustic,
+      });
+
+      for (const f of before.faults) {
+        const res = getFaultFixResolution({
+          faultCode: f.code,
+          category: preset.category,
+          currentSensors: frame.sensors,
+        });
+        overrides = { ...overrides, ...res.metricOverrides };
+        frame = generateSimulatedFrame(preset, preset.category, 2, overrides);
+        if (res.resetAcoustic) {
+          acoustic = makeNormalAcousticSample(
+            res.resetAcoustic.peakHz,
+            res.resetAcoustic.rmsDb,
+            res.resetAcoustic.notes
+          );
+        }
+        const rm = new Set(
+          [f.code, ...(res.alsoResolveCodes ?? [])].map((c) => c.toUpperCase())
+        );
+        faults = faults.filter((x) => !rm.has(x.code.toUpperCase()));
+      }
+
+      // Verify on a later telemetry tick (tick=5) that faults never zombie back
+      const laterFrame = generateSimulatedFrame(preset, preset.category, 5, overrides);
+      const after = computeDiagnosticReport({
+        applianceId: preset.id,
+        applianceName: preset.defaultAppliance.name,
+        applianceCategory: preset.category,
+        transportUsed: "simulator",
+        protocol: "sim",
+        sensors: laterFrame.sensors,
+        activeFaults: faults,
+        checklist,
+        acoustic,
+      });
+
+      expect(after.faults).toHaveLength(0);
+      expect(after.repairs).toHaveLength(0);
+      expect(after.acoustic?.verdict).toBe("normal");
+      expect(after.overallScore).toBeGreaterThanOrEqual(95);
+    }
+  });
 });

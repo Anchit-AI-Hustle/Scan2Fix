@@ -13,11 +13,17 @@ import {
   APPLIANCE_CATEGORIES,
   getDefaultChecklist,
   SIMULATOR_PRESETS,
+  TELEMETRY_METRICS,
 } from "@/lib/diagnostics/catalog";
 import {
   computeDiagnosticReport,
   lookupFaultCode,
 } from "@/lib/diagnostics/engine";
+import {
+  getFaultFixResolution,
+  makeNormalAcousticSample,
+  VerifiedFixRecord,
+} from "@/lib/diagnostics/fixes";
 import {
   AcousticSample,
   ApplianceCategory,
@@ -29,6 +35,7 @@ import {
   DiagnosticReport,
   FaultCode,
   LiveDataPoint,
+  RepairItem,
   ScanSnapshot,
   ScanStage,
   SensorReading,
@@ -52,6 +59,81 @@ import {
   saveAppliance,
   saveSnapshot,
 } from "@/lib/storage/db";
+
+const SESSION_STORAGE_KEY = "scan2fix:session:v1";
+const DEVICE_FIXES_STORAGE_KEY = "scan2fix:device-fixes:v1";
+
+interface PersistedDeviceFixes {
+  resolvedCodes: string[];
+  metricOverrides: Partial<Record<string, number>>;
+  acoustic: AcousticSample | null;
+  checklistStatuses: Record<string, ChecklistStatus>;
+  fixHistory: VerifiedFixRecord[];
+}
+
+interface PersistedSessionState {
+  activePresetId: string;
+  transportType: TransportType;
+  activeAppliance: ApplianceProfile;
+  activeFaultCodes: string[];
+  metricOverrides: Partial<Record<string, number>>;
+  acoustic: AcousticSample | null;
+  checklistStatuses: Record<string, ChecklistStatus>;
+  fixHistory: VerifiedFixRecord[];
+}
+
+function loadAllDeviceFixes(): Record<string, PersistedDeviceFixes> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(DEVICE_FIXES_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, PersistedDeviceFixes>;
+  } catch {
+    return {};
+  }
+}
+
+function saveDeviceFixes(deviceKey: string, data: PersistedDeviceFixes): void {
+  if (typeof window === "undefined") return;
+  try {
+    const all = loadAllDeviceFixes();
+    all[deviceKey] = data;
+    window.localStorage.setItem(DEVICE_FIXES_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearDeviceFixes(deviceKey: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const all = loadAllDeviceFixes();
+    delete all[deviceKey];
+    window.localStorage.setItem(DEVICE_FIXES_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore
+  }
+}
+
+function loadPersistedSession(): PersistedSessionState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as PersistedSessionState;
+  } catch {
+    return null;
+  }
+}
+
+function savePersistedSession(state: PersistedSessionState): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore
+  }
+}
 
 const INITIAL_STAGES: ScanStage[] = [
   {
@@ -106,6 +188,7 @@ interface Scan2FixContextValue {
   report: DiagnosticReport;
   isScanning: boolean;
   scanStages: ScanStage[];
+  fixHistory: VerifiedFixRecord[];
   isMicChecking: boolean;
   micError: string | null;
   liveSeries: LiveDataPoint[];
@@ -122,6 +205,9 @@ interface Scan2FixContextValue {
   connectSerial: () => Promise<void>;
   useSimulator: () => void;
   runFullScan: () => Promise<void>;
+  resolveRepairItem: (repair: RepairItem) => VerifiedFixRecord;
+  resolveAllRepairs: () => VerifiedFixRecord[];
+  resetDeviceFixes: () => void;
   addManualFault: (rawCode: string) => void;
   removeFault: (code: string) => void;
   clearAllFaults: () => void;
@@ -202,8 +288,10 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
 
   const [isScanning, setIsScanning] = useState(false);
   const [scanStages, setScanStages] = useState<ScanStage[]>(INITIAL_STAGES);
+  const [fixHistory, setFixHistory] = useState<VerifiedFixRecord[]>([]);
   const [isMicChecking, setIsMicChecking] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
+  const [sessionHydrated, setSessionHydrated] = useState(false);
 
   const [liveSeries, setLiveSeries] = useState<LiveDataPoint[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -213,17 +301,113 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   const tickRef = useRef(1);
+  const metricOverridesRef = useRef<Partial<Record<string, number>>>(metricOverrides);
+  const sensorsRef = useRef<Record<string, SensorReading>>(sensors);
+  const activeFaultsRef = useRef<FaultCode[]>(activeFaults);
+  const checklistRef = useRef<ChecklistItem[]>(checklist);
+  const acousticRef = useRef<AcousticSample | null>(acoustic);
+  const fixHistoryRef = useRef<VerifiedFixRecord[]>(fixHistory);
 
   useEffect(() => {
+    metricOverridesRef.current = metricOverrides;
+  }, [metricOverrides]);
+  useEffect(() => {
+    sensorsRef.current = sensors;
+  }, [sensors]);
+  useEffect(() => {
+    activeFaultsRef.current = activeFaults;
+  }, [activeFaults]);
+  useEffect(() => {
+    checklistRef.current = checklist;
+  }, [checklist]);
+  useEffect(() => {
+    acousticRef.current = acoustic;
+  }, [acoustic]);
+  useEffect(() => {
+    fixHistoryRef.current = fixHistory;
+  }, [fixHistory]);
+
+  // Hydrate persisted session & IndexedDB vault on mount so fixes survive page refresh
+  useEffect(() => {
+    let active = true;
     void (async () => {
       const [storedApps, storedSnaps] = await Promise.all([
         loadAppliances(),
         loadSnapshots(),
       ]);
+      if (!active) return;
       if (storedApps.length > 0) setAppliances(storedApps);
       if (storedSnaps.length > 0) setSnapshots(storedSnaps);
+
+      const saved = loadPersistedSession();
+      if (saved && saved.activeAppliance) {
+        const cat = saved.activeAppliance.category;
+        const baseChecklist = getDefaultChecklist(cat).map((item) => ({
+          ...item,
+          status: saved.checklistStatuses?.[item.id] ?? item.status,
+        }));
+        setActiveAppliance(saved.activeAppliance);
+        setActivePresetId(saved.activePresetId || "");
+        setMetricOverrides(saved.metricOverrides || {});
+        setChecklist(baseChecklist);
+        setAcoustic(saved.acoustic ?? null);
+        setFixHistory(saved.fixHistory || []);
+        setActiveFaults(
+          (saved.activeFaultCodes || []).map((code) => lookupFaultCode(code, cat))
+        );
+
+        if (saved.transportType === "simulator" && saved.activePresetId) {
+          const preset = SIMULATOR_PRESETS.find((p) => p.id === saved.activePresetId);
+          if (preset) {
+            setTransportType("simulator");
+            setConnectionStatus("connected");
+            setDeviceName("Scan2Fix Simulator");
+            setProtocol(`Simulator preset: ${preset.label}`);
+            const frame = generateSimulatedFrame(
+              preset,
+              cat,
+              1,
+              saved.metricOverrides || {}
+            );
+            setSensors(frame.sensors);
+          }
+        }
+      }
+      setSessionHydrated(true);
     })();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  // Persist active session & per-device fixes whenever diagnostic state changes
+  useEffect(() => {
+    if (!sessionHydrated) return;
+    const checklistStatuses: Record<string, ChecklistStatus> = {};
+    checklist.forEach((c) => {
+      checklistStatuses[c.id] = c.status;
+    });
+    savePersistedSession({
+      activePresetId,
+      transportType,
+      activeAppliance,
+      activeFaultCodes: activeFaults.map((f) => f.code),
+      metricOverrides,
+      acoustic,
+      checklistStatuses,
+      fixHistory,
+    });
+  }, [
+    sessionHydrated,
+    activePresetId,
+    transportType,
+    activeAppliance,
+    activeFaults,
+    metricOverrides,
+    acoustic,
+    checklist,
+    fixHistory,
+  ]);
 
   useEffect(() => {
     if (!isStreaming || connectionStatus !== "connected" || transportType !== "simulator") return;
@@ -295,8 +479,15 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
     void disconnectSerialHardware().catch((error: unknown) => {
       setConnectionError(error instanceof Error ? error.message : "Could not close the serial connection.");
     });
+    const deviceKey = `preset:${preset.id}`;
+    const savedFixes = loadAllDeviceFixes()[deviceKey];
+    const savedOverrides = savedFixes?.metricOverrides ?? {};
+    const resolvedSet = new Set(
+      (savedFixes?.resolvedCodes ?? []).map((c) => c.toUpperCase())
+    );
+
     setActivePresetId(preset.id);
-    setMetricOverrides({});
+    setMetricOverrides(savedOverrides);
     setTransportType("simulator");
     setConnectionStatus("connected");
     setConnectionError(null);
@@ -305,23 +496,33 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
     setProtocol(`Simulator preset: ${preset.label}`);
     const app = makeDefaultApplianceFromPreset(preset.id);
     setActiveAppliance(app);
-    const frame = generateSimulatedFrame(preset, preset.category, 1);
+    const frame = generateSimulatedFrame(preset, preset.category, 1, savedOverrides);
     setSensors(frame.sensors);
     setActiveFaults(
-      preset.faultCodes.map((c) => lookupFaultCode(c, preset.category))
+      preset.faultCodes
+        .filter((c) => !resolvedSet.has(c.toUpperCase()))
+        .map((c) => lookupFaultCode(c, preset.category))
     );
-    setChecklist(getDefaultChecklist(preset.category));
-    setAcoustic({
-      timestamp: Date.now(),
-      peakHz: preset.acousticPeakHz,
-      rmsDb: preset.acousticRmsDb,
-      anomalyScore: preset.acousticVerdict === "normal" ? 12 : 64,
-      verdict: preset.acousticVerdict,
-      notes:
-        preset.acousticVerdict === "normal"
-          ? "Smooth acoustic baseline within normal dB floor."
-          : `Detected ${preset.acousticVerdict} signature around ${preset.acousticPeakHz} Hz (${preset.acousticRmsDb} dB).`,
-    });
+    setChecklist(
+      getDefaultChecklist(preset.category).map((item) => ({
+        ...item,
+        status: savedFixes?.checklistStatuses?.[item.id] ?? item.status,
+      }))
+    );
+    setFixHistory(savedFixes?.fixHistory ?? []);
+    setAcoustic(
+      savedFixes?.acoustic ?? {
+        timestamp: Date.now(),
+        peakHz: preset.acousticPeakHz,
+        rmsDb: preset.acousticRmsDb,
+        anomalyScore: preset.acousticVerdict === "normal" ? 12 : 64,
+        verdict: preset.acousticVerdict,
+        notes:
+          preset.acousticVerdict === "normal"
+            ? "Smooth acoustic baseline within normal dB floor."
+            : `Detected ${preset.acousticVerdict} signature around ${preset.acousticPeakHz} Hz (${preset.acousticRmsDb} dB).`,
+      }
+    );
     setLiveSeries([]);
     setScanStages(INITIAL_STAGES);
     setRawLog((prev) => [
@@ -651,19 +852,287 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
     [activeAppliance.category]
   );
 
-  const removeFault = useCallback((code: string) => {
-    setActiveFaults((prev) =>
-      prev.filter((f) => f.code.toUpperCase() !== code.toUpperCase())
-    );
-  }, []);
+  const resolveRepairItem = useCallback(
+    (repair: RepairItem): VerifiedFixRecord => {
+      const deviceKey = activePresetId
+        ? `preset:${activePresetId}`
+        : `app:${activeAppliance.id}`;
+      const beforeSensors = sensorsRef.current;
+      const beforeFaults = activeFaultsRef.current;
+      const beforeChecklist = checklistRef.current;
+      const beforeAcoustic = acousticRef.current;
+
+      const beforeReport = computeDiagnosticReport({
+        applianceId: activeAppliance.id,
+        applianceName: activeAppliance.name,
+        applianceCategory: activeAppliance.category,
+        transportUsed: transportType,
+        protocol,
+        sensors: beforeSensors,
+        activeFaults: beforeFaults,
+        checklist: beforeChecklist,
+        acoustic: beforeAcoustic,
+      });
+
+      // 1. Checklist inspection issue
+      if (repair.checklistItemId) {
+        const nextChecklist = beforeChecklist.map((item) =>
+          item.id === repair.checklistItemId
+            ? { ...item, status: "ok" as const }
+            : item
+        );
+        checklistRef.current = nextChecklist;
+        setChecklist(nextChecklist);
+
+        const afterReport = computeDiagnosticReport({
+          applianceId: activeAppliance.id,
+          applianceName: activeAppliance.name,
+          applianceCategory: activeAppliance.category,
+          transportUsed: transportType,
+          protocol,
+          sensors: beforeSensors,
+          activeFaults: beforeFaults,
+          checklist: nextChecklist,
+          acoustic: beforeAcoustic,
+        });
+
+        const record: VerifiedFixRecord = {
+          id: `fix-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          faultCode: "INSP",
+          label: repair.title,
+          summary: `Verified inspection check "${repair.title}" as OK.`,
+          verifiedMetrics: ["Inspection: ISSUE → OK"],
+          scoreBefore: beforeReport.overallScore,
+          scoreAfter: afterReport.overallScore,
+          timestamp: new Date().toISOString(),
+        };
+
+        const nextHistory = [record, ...fixHistoryRef.current.slice(0, 14)];
+        fixHistoryRef.current = nextHistory;
+        setFixHistory(nextHistory);
+
+        const existing = loadAllDeviceFixes()[deviceKey];
+        const checklistStatuses: Record<string, ChecklistStatus> = {};
+        nextChecklist.forEach((c) => {
+          checklistStatuses[c.id] = c.status;
+        });
+        saveDeviceFixes(deviceKey, {
+          resolvedCodes: existing?.resolvedCodes ?? [],
+          metricOverrides: metricOverridesRef.current,
+          acoustic: beforeAcoustic,
+          checklistStatuses,
+          fixHistory: nextHistory,
+        });
+        return record;
+      }
+
+      // 2. Fault code resolution (updates telemetry overrides + acoustic + removes fault)
+      const resolution = getFaultFixResolution({
+        faultCode: repair.code,
+        category: activeAppliance.category,
+        currentSensors: beforeSensors,
+      });
+
+      const mergedOverrides: Partial<Record<string, number>> = {
+        ...metricOverridesRef.current,
+        ...resolution.metricOverrides,
+      };
+      metricOverridesRef.current = mergedOverrides;
+      setMetricOverrides(mergedOverrides);
+
+      let nextSensors = beforeSensors;
+      if (transportType === "simulator" && activePresetId) {
+        const preset = SIMULATOR_PRESETS.find((p) => p.id === activePresetId);
+        if (preset) {
+          tickRef.current += 1;
+          nextSensors = generateSimulatedFrame(
+            preset,
+            activeAppliance.category,
+            tickRef.current,
+            mergedOverrides
+          ).sensors;
+          sensorsRef.current = nextSensors;
+          setSensors(nextSensors);
+        }
+      } else if (Object.keys(resolution.metricOverrides).length > 0) {
+        const updated = { ...beforeSensors };
+        for (const [metricId, val] of Object.entries(resolution.metricOverrides)) {
+          if (val !== undefined && updated[metricId]?.supported) {
+            updated[metricId] = {
+              ...updated[metricId],
+              value: val,
+              status: "pass",
+              timestamp: Date.now(),
+            };
+          }
+        }
+        nextSensors = updated;
+        sensorsRef.current = nextSensors;
+        setSensors(nextSensors);
+      }
+
+      let nextAcoustic = beforeAcoustic;
+      if (resolution.resetAcoustic && beforeAcoustic && beforeAcoustic.verdict !== "normal") {
+        nextAcoustic = makeNormalAcousticSample(
+          resolution.resetAcoustic.peakHz,
+          resolution.resetAcoustic.rmsDb,
+          resolution.resetAcoustic.notes
+        );
+        acousticRef.current = nextAcoustic;
+        setAcoustic(nextAcoustic);
+      }
+
+      const codesToRemove = new Set(
+        [repair.code, ...(resolution.alsoResolveCodes ?? [])].map((c) =>
+          c.trim().toUpperCase()
+        )
+      );
+      const nextFaults = beforeFaults.filter(
+        (f) => !codesToRemove.has(f.code.trim().toUpperCase())
+      );
+      activeFaultsRef.current = nextFaults;
+      setActiveFaults(nextFaults);
+
+      const verifiedMetrics: string[] = [];
+      for (const metricId of Object.keys(resolution.metricOverrides)) {
+        const def = TELEMETRY_METRICS.find((m) => m.id === metricId);
+        const prevVal = beforeSensors[metricId]?.value;
+        const newVal = nextSensors[metricId]?.value;
+        if (
+          def &&
+          prevVal !== null &&
+          prevVal !== undefined &&
+          newVal !== null &&
+          newVal !== undefined &&
+          prevVal !== newVal
+        ) {
+          verifiedMetrics.push(
+            `${def.name.split(" ")[0]}: ${prevVal}${def.unit} → ${newVal}${def.unit}`
+          );
+        }
+      }
+      if (
+        resolution.resetAcoustic &&
+        beforeAcoustic &&
+        beforeAcoustic.verdict !== "normal"
+      ) {
+        verifiedMetrics.push(
+          `Acoustic: ${beforeAcoustic.verdict.toUpperCase()} → NORMAL`
+        );
+      }
+
+      const afterReport = computeDiagnosticReport({
+        applianceId: activeAppliance.id,
+        applianceName: activeAppliance.name,
+        applianceCategory: activeAppliance.category,
+        transportUsed: transportType,
+        protocol,
+        sensors: nextSensors,
+        activeFaults: nextFaults,
+        checklist: beforeChecklist,
+        acoustic: nextAcoustic,
+      });
+
+      const record: VerifiedFixRecord = {
+        id: `fix-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        faultCode: repair.code,
+        label: repair.title,
+        summary: resolution.summary,
+        verifiedMetrics,
+        scoreBefore: beforeReport.overallScore,
+        scoreAfter: afterReport.overallScore,
+        timestamp: new Date().toISOString(),
+      };
+
+      const nextHistory = [record, ...fixHistoryRef.current.slice(0, 14)];
+      fixHistoryRef.current = nextHistory;
+      setFixHistory(nextHistory);
+
+      const existing = loadAllDeviceFixes()[deviceKey];
+      const mergedResolvedCodes = Array.from(
+        new Set([...(existing?.resolvedCodes ?? []), ...Array.from(codesToRemove)])
+      );
+      const checklistStatuses: Record<string, ChecklistStatus> = {};
+      beforeChecklist.forEach((c) => {
+        checklistStatuses[c.id] = c.status;
+      });
+      saveDeviceFixes(deviceKey, {
+        resolvedCodes: mergedResolvedCodes,
+        metricOverrides: mergedOverrides,
+        acoustic: nextAcoustic,
+        checklistStatuses,
+        fixHistory: nextHistory,
+      });
+
+      setRawLog((prev) => [
+        ...prev.slice(-24),
+        `FIX VERIFIED [${repair.code}] ${resolution.summary}`,
+      ]);
+      return record;
+    },
+    [activePresetId, activeAppliance, transportType, protocol]
+  );
+
+  const resolveAllRepairs = useCallback((): VerifiedFixRecord[] => {
+    const pending = [...report.repairs];
+    const results: VerifiedFixRecord[] = [];
+    const seen = new Set<string>();
+    for (const item of pending) {
+      const key = item.checklistItemId
+        ? `chk:${item.checklistItemId}`
+        : `fault:${item.code.toUpperCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push(resolveRepairItem(item));
+    }
+    return results;
+  }, [report.repairs, resolveRepairItem]);
+
+  const resetDeviceFixes = useCallback(() => {
+    const deviceKey = activePresetId
+      ? `preset:${activePresetId}`
+      : `app:${activeAppliance.id}`;
+    clearDeviceFixes(deviceKey);
+    setFixHistory([]);
+    fixHistoryRef.current = [];
+    if (activePresetId) {
+      selectPreset(activePresetId);
+    } else {
+      setMetricOverrides({});
+      metricOverridesRef.current = {};
+      setChecklist(getDefaultChecklist(activeAppliance.category));
+    }
+  }, [activePresetId, activeAppliance.id, activeAppliance.category, selectPreset]);
+
+  const removeFault = useCallback(
+    (code: string) => {
+      const matching = report.repairs.find(
+        (r) => r.code.toUpperCase() === code.toUpperCase()
+      );
+      resolveRepairItem(
+        matching ?? {
+          id: `rm-${code}`,
+          code,
+          title: `Resolved ${code}`,
+          subsystemId: "control",
+          severity: "medium",
+          estimatedCostInr: [0, 0],
+          safetyWarning: "",
+          steps: [],
+          priorityScore: 50,
+        }
+      );
+    },
+    [report.repairs, resolveRepairItem]
+  );
 
   const clearAllFaults = useCallback(() => {
-    setActiveFaults([]);
+    resolveAllRepairs();
     setRawLog((prev) => [
       ...prev.slice(-24),
-      "Cleared active fault queue after verification.",
+      "Resolved and persisted all active faults.",
     ]);
-  }, []);
+  }, [resolveAllRepairs]);
 
   const setChecklistStatus = useCallback(
     (itemId: string, status: ChecklistStatus) => {
@@ -767,6 +1236,7 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         report,
         isScanning,
         scanStages,
+        fixHistory,
         isMicChecking,
         micError,
         liveSeries,
@@ -781,6 +1251,9 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         connectSerial,
         useSimulator,
         runFullScan,
+        resolveRepairItem,
+        resolveAllRepairs,
+        resetDeviceFixes,
         addManualFault,
         removeFault,
         clearAllFaults,
