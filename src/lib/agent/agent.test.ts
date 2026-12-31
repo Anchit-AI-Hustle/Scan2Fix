@@ -33,6 +33,13 @@ describe("agent prompt engine", () => {
     expect(AgentResponseSchema.safeParse(result).success).toBe(true);
   });
 
+  it("warns gas-leak users not to operate electrical switches", () => {
+    const result = deterministicAgentResponse(null, "I smell gas in the kitchen");
+    expect(result.text).toContain("do not operate electrical switches");
+    expect(result.text).toContain("Leave the building");
+    expect(result.text).not.toContain("breaker");
+  });
+
   it("rejects malformed chat requests", () => {
     expect(AgentChatRequestSchema.safeParse({
       sessionId: "",

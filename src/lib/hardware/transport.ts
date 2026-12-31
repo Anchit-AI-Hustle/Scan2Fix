@@ -4,13 +4,11 @@ import {
   AcousticSample,
   ApplianceCategory,
   BleDeviceProfile,
-  DirectFixActionId,
-  DirectFixResult,
   SensorReading,
   SimulatorPreset,
 } from "../diagnostics/types";
 
-// Standard + Smart Light + IoT + Power Meter + OBD-II BLE GATT services
+// Standard device metadata services and known IoT service identifiers for discovery.
 const BLE_STANDARD_AND_IOT_SERVICES = [
   "battery_service", // 0x180F - real battery level %
   "device_information", // 0x180A - manufacturer, model, firmware
@@ -76,15 +74,112 @@ interface NavigatorWithHardware extends Navigator {
     }) => Promise<BleDeviceLike>;
   };
   serial?: {
-    requestPort: () => Promise<{
-      open: (opts: { baudRate: number }) => Promise<void>;
-    }>;
+    requestPort: () => Promise<SerialPortLike>;
   };
 }
 
-// Keep reference to active BLE device & writable control characteristic for direct fixes
+interface SerialPortLike {
+  open: (opts: { baudRate: number }) => Promise<void>;
+  close: () => Promise<void>;
+  readable?: ReadableStream<Uint8Array> | null;
+}
+
+let activeSerialPort: SerialPortLike | null = null;
+let activeSerialReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+let activeSerialReadTask: Promise<void> | null = null;
+let serialExpectedClose = false;
+
+export function emptyTelemetryFrame(): Record<string, SensorReading> {
+  return Object.fromEntries(
+    TELEMETRY_METRICS.map((metric) => [
+      metric.id,
+      {
+        id: metric.id,
+        value: null,
+        rawFrame: "NO DATA",
+        supported: false,
+        status: "unsupported",
+        timestamp: Date.now(),
+      },
+    ])
+  );
+}
+
+export function parseSerialTelemetryLine(
+  line: string,
+  category: ApplianceCategory
+): Record<string, SensorReading> | null {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+
+  const values = payload as Record<string, unknown>;
+  const readings = emptyTelemetryFrame();
+  let supportedCount = 0;
+  const now = Date.now();
+  for (const metric of TELEMETRY_METRICS) {
+    const value = values[metric.id];
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    readings[metric.id] = {
+      id: metric.id,
+      value,
+      rawFrame: `${metric.id}=${value}`,
+      supported: true,
+      status: evaluateMetricStatus(metric, value, category),
+      timestamp: now,
+    };
+    supportedCount += 1;
+  }
+  return supportedCount > 0 ? readings : null;
+}
+
+async function readSerialTelemetry(
+  port: SerialPortLike,
+  category: ApplianceCategory,
+  onFrame: (readings: Record<string, SensorReading>) => void,
+  onError: (message: string) => void
+) {
+  if (!port.readable) {
+    onError("Serial port has no readable stream. Check the adapter and reconnect.");
+    return;
+  }
+  const reader = port.readable.getReader();
+  activeSerialReader = reader;
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    while (activeSerialPort === port) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const readings = parseSerialTelemetryLine(line, category);
+        if (readings) {
+          onFrame(readings);
+        } else {
+          onError("Serial data was not valid JSON-line telemetry. Expected numeric metric fields such as V_AC and I_RMS.");
+        }
+      }
+    }
+  } catch (error) {
+    if (!serialExpectedClose) {
+      onError(error instanceof Error ? error.message : "Serial telemetry stopped unexpectedly.");
+    }
+  } finally {
+    if (activeSerialReader === reader) activeSerialReader = null;
+    reader.releaseLock();
+  }
+}
+
+// Keep the selected BLE device so the user can explicitly disconnect it.
 let activeBleDevice: BleDeviceLike | null = null;
-let activeWritableChar: BleCharacteristicLike | null = null;
 
 function decodeUtf8(view: DataView): string {
   const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
@@ -167,7 +262,9 @@ export function generateSimulatedFrame(
 }
 
 export function getPresetById(id: string): SimulatorPreset {
-  return SIMULATOR_PRESETS.find((p) => p.id === id) ?? SIMULATOR_PRESETS[0];
+  const preset = SIMULATOR_PRESETS.find((item) => item.id === id);
+  if (!preset) throw new Error(`Unknown simulator preset: ${id}`);
+  return preset;
 }
 
 // Universal Web Bluetooth Inspector (connects to ANY BLE smart light, plug, wearable, sensor, or OBD-II adapter)
@@ -197,7 +294,6 @@ export async function connectBleHardware(): Promise<HardwareConnectionResult> {
     }
 
     activeBleDevice = device;
-    activeWritableChar = null;
 
     const discoveredServices: string[] = [];
     let batteryPct: number | null = null;
@@ -243,7 +339,7 @@ export async function connectBleHardware(): Promise<HardwareConnectionResult> {
       // Optional
     }
 
-    // 3. Probe smart light, IoT UART, and OBD-II control services for writable characteristics
+    // Discover known peripheral services without issuing control writes.
     for (const svcUuid of BLE_STANDARD_AND_IOT_SERVICES.slice(2)) {
       try {
         const svc = await server.getPrimaryService(svcUuid);
@@ -252,9 +348,6 @@ export async function connectBleHardware(): Promise<HardwareConnectionResult> {
         for (const ch of chars) {
           if (ch.properties?.write || ch.properties?.writeWithoutResponse) {
             writableCount += 1;
-            if (!activeWritableChar) {
-              activeWritableChar = ch;
-            }
           }
         }
       } catch {
@@ -290,105 +383,16 @@ export async function connectBleHardware(): Promise<HardwareConnectionResult> {
   }
 }
 
-// Execute a Direct Auto-Fix over active BLE GATT characteristic (or clean GATT refresh / simulated bus)
-export async function executeDirectFixCommand(params: {
-  actionId: DirectFixActionId;
-  faultCode: string;
-  label: string;
-  isLiveBle: boolean;
-}): Promise<DirectFixResult> {
-  const { actionId, faultCode, label, isLiveBle } = params;
-
-  const commandMap: Record<DirectFixActionId, { frame: Uint8Array; text: string; summary: string }> = {
-    led_pwm_reset: {
-      frame: new Uint8Array([0x56, 0xcc, 0xcc, 0xcc, 0xcc, 0x0f, 0xaa]), // Standard BLE LED 80% neutral white stable PWM frame
-      text: "PWM_RESET -> SET_BRIGHTNESS=80% FREQ=1000Hz",
-      summary: "Reset LED PWM driver register and locked brightness to stable 80% output (flicker eliminated).",
-    },
-    led_thermal_cap: {
-      frame: new Uint8Array([0x56, 0xb8, 0xb8, 0xb8, 0x80, 0x0f, 0xaa]),
-      text: "THERMAL_CAP -> MAX_DUTY=75% COOLING_MODE=ON",
-      summary: "Applied 75% thermal brightness cap — LED heatsink temperature stabilized safely below 62°C.",
-    },
-    led_ble_resync: {
-      frame: new Uint8Array([0xef, 0x01, 0x77]),
-      text: "BLE_RESYNC -> FLUSH_STATE + REBIND_NOTIFY",
-      summary: "Sent soft BLE state reset and cleared stuck smart-light color/pairing register.",
-    },
-    bt_gatt_refresh: {
-      frame: new Uint8Array([0x01, 0x00]),
-      text: "GATT_REFRESH -> RECONNECT + FLUSH_QUEUE",
-      summary: "Refreshed Bluetooth GATT link session and cleared stale packet buffer (latency normalized).",
-    },
-    bt_eco_mode: {
-      frame: new Uint8Array([0x02, 0x01]),
-      text: "POWER_PROFILE -> ECO_POLL_INTERVAL=2000ms",
-      summary: "Enabled Low-Power Eco polling mode to cut BLE radio standby drain by ~45%.",
-    },
-    bt_soft_reboot: {
-      frame: new Uint8Array([0xff, 0xfe, 0x01]),
-      text: "CTRL_REG -> SOFT_REBOOT + CLEAR_LATCH",
-      summary: "Cleared frozen control register and soft-rebooted smart relay/IoT controller.",
-    },
-    plug_power_cycle: {
-      frame: new Uint8Array([0xa0, 0x01, 0x00, 0xa1]),
-      text: "RELAY_SAFE -> CUTOFF_LOAD=OFF",
-      summary: "Issued smart-plug relay safety cutoff command to isolate load until physical earth check.",
-    },
-    obd_clear_dtc: {
-      frame: new TextEncoder().encode("04\r"),
-      text: "OBD_MODE_04 -> CLEAR_STORED_DTCS",
-      summary: "Sent Mode 04 DTC clear command and reset readiness alert flag.",
-    },
-  };
-
-  const spec = commandMap[actionId];
-  let liveNote = "";
-
-  if (isLiveBle && activeBleDevice?.gatt) {
-    if (actionId === "bt_gatt_refresh") {
-      try {
-        activeBleDevice.gatt.disconnect();
-        await new Promise((r) => setTimeout(r, 250));
-        await activeBleDevice.gatt.connect();
-        liveNote = " [Executed live BLE GATT reconnect]";
-      } catch (err) {
-        return {
-          actionId,
-          faultCode,
-          label,
-          ok: false,
-          summary: "Live BLE reconnect failed; no fix was verified.",
-          commandSent: spec.text,
-          timestamp: new Date().toISOString(),
-        };
-      }
-    } else {
-      return {
-        actionId,
-        faultCode,
-        label,
-        ok: false,
-        summary: "This fault requires a device-specific protocol. Live speculative GATT writes are blocked and no fix was claimed.",
-        commandSent: spec.text,
-        timestamp: new Date().toISOString(),
-      };
-    }
-  }
-
-  return {
-    actionId,
-    faultCode,
-    label,
-    ok: true,
-    summary: `${spec.summary}${liveNote}`,
-    commandSent: spec.text,
-    timestamp: new Date().toISOString(),
-  };
+export function disconnectBleHardware() {
+  if (activeBleDevice?.gatt?.connected) activeBleDevice.gatt.disconnect();
+  activeBleDevice = null;
 }
 
-// Web Serial connection helper
-export async function connectSerialHardware(): Promise<HardwareConnectionResult> {
+export async function connectSerialHardware(
+  category: ApplianceCategory,
+  onFrame: (readings: Record<string, SensorReading>) => void,
+  onError: (message: string) => void
+): Promise<HardwareConnectionResult> {
   if (typeof navigator === "undefined" || !("serial" in navigator)) {
     return {
       ok: false,
@@ -402,17 +406,38 @@ export async function connectSerialHardware(): Promise<HardwareConnectionResult>
     if (!nav.serial) {
       return { ok: false, error: "Web Serial API unavailable." };
     }
+    await disconnectSerialHardware();
     const port = await nav.serial.requestPort();
     await port.open({ baudRate: 115200 });
+    if (!port.readable) {
+      await port.close();
+      return {
+        ok: false,
+        error: "Serial port opened without a readable stream. Check the adapter and reconnect.",
+      };
+    }
+    activeSerialPort = port;
+    serialExpectedClose = false;
+    activeSerialReadTask = readSerialTelemetry(port, category, onFrame, onError);
     return {
       ok: true,
-      deviceName: "USB Serial Telemetry Bridge",
-      protocol: "Web Serial 115200 baud (JSON / ELM327)",
+      deviceName: "USB Serial Telemetry Adapter",
+      protocol: "Web Serial, 115200 baud, JSON Lines telemetry",
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "USB Serial port selection cancelled.";
     return { ok: false, error: msg };
   }
+}
+
+export async function disconnectSerialHardware() {
+  const port = activeSerialPort;
+  serialExpectedClose = true;
+  activeSerialPort = null;
+  if (activeSerialReader) await activeSerialReader.cancel();
+  await activeSerialReadTask;
+  activeSerialReadTask = null;
+  if (port) await port.close();
 }
 
 // Built-in Microphone Acoustic / Hum / Whine Analyzer via Web Audio API
@@ -471,7 +496,7 @@ export async function runAcousticMicCheck(): Promise<{
 
     let verdict: AcousticSample["verdict"] = "normal";
     let anomalyScore = 10;
-    let notes = "Smooth acoustic floor — no abnormal hum, rattle, or high-frequency LED/SMPS coil whine detected.";
+    let notes = "Smooth acoustic floor. No abnormal hum, rattle, or high-frequency LED/SMPS coil whine was detected.";
 
     if (peakHz >= 2500 && peakVal > 140) {
       verdict = "whine";
@@ -480,11 +505,11 @@ export async function runAcousticMicCheck(): Promise<{
     } else if (rmsDb >= 64) {
       verdict = "rattle";
       anomalyScore = 76;
-      notes = `Elevated vibration/rattle level (${rmsDb} dB at ${peakHz} Hz) — inspect mounting pads, fan blades, or compressor mounts.`;
+      notes = `Elevated vibration/rattle level (${rmsDb} dB at ${peakHz} Hz). Inspect mounting pads, fan blades, or compressor mounts.`;
     } else if (peakHz >= 45 && peakHz <= 125 && rmsDb >= 54) {
       verdict = "hum";
       anomalyScore = 52;
-      notes = `Strong 50/100 Hz mains/compressor hum (${rmsDb} dB) — check capacitor or loose transformer laminations.`;
+      notes = `Strong 50/100 Hz mains/compressor hum (${rmsDb} dB). A technician should check the capacitor or transformer laminations.`;
     }
 
     return {

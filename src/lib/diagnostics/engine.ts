@@ -56,7 +56,8 @@ export function evaluateMetricStatus(
   return "fail";
 }
 
-export function getGradeFromScore(score: number): DiagnosticReport["grade"] {
+export function getGradeFromScore(score: number | null): DiagnosticReport["grade"] {
+  if (score === null) return "N/A";
   if (score >= 93) return "A+";
   if (score >= 85) return "A";
   if (score >= 74) return "B";
@@ -66,9 +67,9 @@ export function getGradeFromScore(score: number): DiagnosticReport["grade"] {
 }
 
 export function formatInrRange(range: [number, number]): string {
-  if (range[0] === 0 && range[1] === 0) return "₹0 (Direct Auto-Fix)";
+  if (range[0] === 0 && range[1] === 0) return "No parts estimate available";
   const fmt = (n: number) => `₹${n.toLocaleString("en-IN")}`;
-  return `${fmt(range[0])} – ${fmt(range[1])}`;
+  return `${fmt(range[0])} - ${fmt(range[1])}`;
 }
 
 export function lookupFaultCode(
@@ -201,8 +202,16 @@ export function computeDiagnosticReport(params: {
   const subsystems: SubsystemScore[] = SUBSYSTEM_DEFINITIONS.map((sub) => {
     let score = 100;
     const deductions: string[] = [];
+    const subsystemMetrics = TELEMETRY_METRICS.filter((metric) => metric.subsystemId === sub.id);
+    const subsystemFaults = mergedFaults.filter((fault) => fault.subsystemId === sub.id);
+    const subsystemChecks = checklist.filter((item) => item.subsystemId === sub.id);
+    const hasEvidence =
+      subsystemMetrics.some((metric) => sensors[metric.id]?.supported) ||
+      subsystemFaults.length > 0 ||
+      subsystemChecks.some((item) => item.status !== "unchecked") ||
+      (sub.id === "acoustic" && acoustic !== null);
 
-    TELEMETRY_METRICS.filter((m) => m.subsystemId === sub.id).forEach((m) => {
+    subsystemMetrics.forEach((m) => {
       const reading = sensors[m.id];
       if (!reading || !reading.supported) return;
       if (reading.status === "warn") {
@@ -214,9 +223,7 @@ export function computeDiagnosticReport(params: {
       }
     });
 
-    mergedFaults
-      .filter((f) => f.subsystemId === sub.id)
-      .forEach((f) => {
+    subsystemFaults.forEach((f) => {
         const penalty =
           f.severity === "critical"
             ? 36
@@ -230,8 +237,8 @@ export function computeDiagnosticReport(params: {
       });
 
     // NEVER penalize "ok" or "unchecked" items
-    checklist
-      .filter((c) => c.subsystemId === sub.id && c.status === "issue")
+    subsystemChecks
+      .filter((c) => c.status === "issue")
       .forEach((c) => {
         score -= 18;
         deductions.push(`Inspection issue: ${c.label}`);
@@ -246,43 +253,60 @@ export function computeDiagnosticReport(params: {
     }
 
     score = Math.max(0, Math.min(100, Math.round(score)));
-    const status: SubsystemScore["status"] =
-      score >= 82 ? "optimal" : score >= 60 ? "attention" : "critical";
+    const status: SubsystemScore["status"] = !hasEvidence
+      ? "unassessed"
+      : score >= 82
+      ? "optimal"
+      : score >= 60
+      ? "attention"
+      : "critical";
 
     const summary =
-      deductions.length === 0
-        ? "All probed sensors and checks are within healthy limits."
+      !hasEvidence
+        ? "Not assessed: no measurement or inspection data."
+        : deductions.length === 0
+        ? "Available measurements and completed checks are within configured ranges."
         : deductions[0];
 
     return {
       id: sub.id,
       name: sub.name,
-      score,
+      score: hasEvidence ? score : null,
       status,
       summary,
       deductions,
     };
   });
 
-  const overallScore = Math.round(
-    subsystems.reduce((acc, s) => acc + s.score, 0) / subsystems.length
-  );
+  const assessedSubsystems = subsystems.filter((subsystem) => subsystem.score !== null);
+  const measuredMetricCount = Object.values(sensors).filter((reading) => reading.supported).length;
+  const hasAssessmentData = assessedSubsystems.length > 0;
+  const overallScore = hasAssessmentData
+    ? Math.round(
+        assessedSubsystems.reduce((acc, subsystem) => acc + (subsystem.score ?? 0), 0) /
+          assessedSubsystems.length
+      )
+    : null;
   const grade = getGradeFromScore(overallScore);
 
   const hasCriticalSafety = mergedFaults.some(
     (f) => f.severity === "critical" || f.subsystemId === "safety"
   );
-  const autoFixableCount = mergedFaults.filter((f) => Boolean(f.autoFixAction)).length;
-
-  const verdict = hasCriticalSafety
-    ? "Safety Hazard Detected — Unplug / Isolate Immediately"
-    : overallScore >= 85
-    ? "Healthy Electrical, Smart & Mechanical Operation"
-    : autoFixableCount > 0
-    ? `${autoFixableCount} Issue(s) Auto-Fixable Directly — Review & Apply Fix`
-    : overallScore >= 65
-    ? "Service Recommended — Minor Efficiency or Wear Issues"
-    : "Action Required — Active Faults Impacting Performance";
+  const verdict = transportUsed === "simulator"
+    ? "Simulator preview only - these values are not physical device measurements"
+    : !hasAssessmentData
+    ? "Not assessed - connect a device, run the simulator, or enter a fault code"
+    : hasCriticalSafety
+    ? "Safety hazard detected - stop use and isolate the relevant energy source only if it is safe"
+    : measuredMetricCount === 0
+    ? "Manual fault or inspection review only - no telemetry was measured"
+    : measuredMetricCount < TELEMETRY_METRICS.length
+    ? `Review of available data only - ${measuredMetricCount} of ${TELEMETRY_METRICS.length} telemetry fields measured`
+    : overallScore !== null && overallScore >= 85
+    ? "Available measurements are within configured ranges"
+    : overallScore !== null && overallScore >= 65
+    ? "Service recommended - minor efficiency or wear issues"
+    : "Action required - active faults may affect performance";
 
   const repairs: RepairItem[] = mergedFaults
     .map((f, idx) => {
@@ -301,14 +325,9 @@ export function computeDiagnosticReport(params: {
         subsystemId: f.subsystemId,
         severity: f.severity,
         estimatedCostInr: f.estimatedCostInr,
-        diyPossible:
-          Boolean(f.autoFixAction) ||
-          (f.severity !== "critical" && f.estimatedCostInr[0] <= 1200),
-        autoFixAction: f.autoFixAction,
-        autoFixLabel: f.autoFixLabel,
         safetyWarning: f.safetyWarning,
         steps: f.diySteps,
-        priorityScore: sevWeight + (f.autoFixAction ? 10 : 0),
+        priorityScore: sevWeight,
       };
     })
     .sort((a, b) => b.priorityScore - a.priorityScore);
@@ -323,7 +342,6 @@ export function computeDiagnosticReport(params: {
         subsystemId: c.subsystemId,
         severity: c.subsystemId === "safety" ? "high" : "medium",
         estimatedCostInr: [300, 1500],
-        diyPossible: true,
         safetyWarning:
           c.safetyNote || "Switch off mains supply before servicing.",
         steps: [c.hint],

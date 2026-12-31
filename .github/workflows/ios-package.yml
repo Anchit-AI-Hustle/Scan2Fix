@@ -1,0 +1,50 @@
+name: Build iOS package
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx cap sync ios
+      - name: Archive unsigned app
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Scan2Fix.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO archive
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R "$RUNNER_TEMP/Scan2Fix.xcarchive/Products/Applications/App.app" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload scan2fix-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scan2fix-ios-unsigned
+          path: scan2fix-unsigned.ipa
+          if-no-files-found: error
+      - name: Publish latest unsigned iOS package
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ios-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ios-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Scan2Fix iOS unsigned package" \
+              --notes "Unsigned IPA package for developers to sign with an Apple Developer certificate and provisioning profile. Not directly installable."
+          gh release upload ios-latest scan2fix-unsigned.ipa --repo "$GITHUB_REPOSITORY" --clobber

@@ -5,6 +5,7 @@ import {
   AudioLines,
   ChevronDown,
   CircleStop,
+  ImagePlus,
   Mic,
   MicOff,
   Phone,
@@ -15,6 +16,16 @@ import {
   X,
 } from "lucide-react";
 import { useAgent, AgentMode } from "@/context/AgentContext";
+import { z } from "zod";
+
+const TranscriptionResultSchema = z.object({
+  text: z.string().optional(),
+  message: z.string().optional(),
+});
+
+function currentTimestamp() {
+  return Date.now();
+}
 
 function formatSeconds(seconds: number) {
   const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
@@ -66,27 +77,52 @@ export default function AgentPage() {
     sendMessage,
     clearThread,
     endCall,
+    speak,
     stopSpeaking,
     assessment,
   } = useAgent();
   const [input, setInput] = useState("");
-  const [imageName, setImageName] = useState(() => {
-    if (typeof sessionStorage === "undefined") return "";
-    return sessionStorage.getItem("scan2fix-device-photo") ? "Device photo from scan" : "";
-  });
-  const [imageBase64, setImageBase64] = useState<string | undefined>(() => {
-    if (typeof sessionStorage === "undefined") return undefined;
-    const photo = sessionStorage.getItem("scan2fix-device-photo");
-    if (photo) sessionStorage.removeItem("scan2fix-device-photo");
-    return photo ?? undefined;
-  });
+  const [imageName, setImageName] = useState("");
+  const [imageBase64, setImageBase64] = useState<string | undefined>();
   const [liveTranscript, setLiveTranscript] = useState("");
+  const [talkListening, setTalkListening] = useState(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const mediaRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recognitionRef = useRef<any>(null);
+  const liveTranscriptRef = useRef("");
+  const callActiveRef = useRef(false);
+  const callProcessingRef = useRef(false);
+  const callSpeechDetectedRef = useRef(false);
+  const callSilenceMsRef = useRef(0);
+  const callSegmentStartedAtRef = useRef(0);
+  const callAnalyserRef = useRef<AnalyserNode | null>(null);
+  const callAudioContextRef = useRef<AudioContext | null>(null);
+  const callVadTimerRef = useRef<number | null>(null);
+  const pendingCallTurnRef = useRef<Promise<void>>(Promise.resolve());
+  const callConversationRef = useRef<string[]>([]);
+  const turnsRef = useRef(turns);
+
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      const photo = sessionStorage.getItem("scan2fix-device-photo");
+      if (!photo) return;
+      sessionStorage.removeItem("scan2fix-device-photo");
+      setImageName("Device photo from scan");
+      setImageBase64(photo);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    turnsRef.current = turns;
+  }, [turns]);
 
   useEffect(() => {
     if (callState !== "Listening" && callState !== "Speaking" && callState !== "Thinking") return;
@@ -97,8 +133,12 @@ export default function AgentPage() {
   useEffect(() => {
     return () => {
       recognitionRef.current?.abort();
-      recorderRef.current?.stop();
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
       mediaRef.current?.getTracks().forEach((track) => track.stop());
+      if (callVadTimerRef.current !== null) window.clearInterval(callVadTimerRef.current);
+      if (callAudioContextRef.current?.state !== "closed") {
+        void callAudioContextRef.current?.close();
+      }
     };
   }, []);
 
@@ -110,6 +150,8 @@ export default function AgentPage() {
     setImageName("");
     try {
       await sendMessage(clean, mode, imageBase64);
+    } catch (caught) {
+      setPermissionError(caught instanceof Error ? caught.message : "The agent request failed.");
     } finally {
       setImageBase64(undefined);
     }
@@ -128,16 +170,62 @@ export default function AgentPage() {
 
   const transcribeBlob = async (blob: Blob) => {
     const form = new FormData();
-    form.append("audio", blob, "recording.webm");
+    const extension = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
+    form.append("audio", blob, `recording.${extension}`);
     const response = await fetch("/api/agent/transcribe", { method: "POST", body: form });
-    const payload = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(payload?.message || "Audio transcription failed.");
-    return typeof payload?.text === "string" ? payload.text : "";
+    const payload: unknown = await response.json().catch(() => null);
+    const result = TranscriptionResultSchema.safeParse(payload);
+    if (!response.ok) {
+      throw new Error(
+        result.success && result.data.message
+          ? result.data.message
+          : "Audio transcription failed."
+      );
+    }
+    return result.success ? result.data.text ?? "" : "";
+  };
+
+  const askCallPrompt = async (prompt: string) => {
+    callConversationRef.current.push(`You: ${prompt}`);
+    const active = callActiveRef.current;
+    if (active) {
+      callProcessingRef.current = true;
+      mediaRef.current?.getAudioTracks().forEach((track) => {
+        track.enabled = false;
+      });
+      setCallState("Thinking");
+    }
+    try {
+      const result = await sendMessage(prompt, "call");
+      callConversationRef.current.push(`Agent: ${result.text}`);
+      if (active && callActiveRef.current) {
+        mediaRef.current?.getAudioTracks().forEach((track) => {
+          track.enabled = !micMuted;
+        });
+        callProcessingRef.current = false;
+        setCallState("Listening");
+      } else {
+        setCallState("Idle");
+      }
+    } catch (caught) {
+      setPermissionError(caught instanceof Error ? caught.message : "The agent request failed.");
+      if (active && callActiveRef.current) {
+        mediaRef.current?.getAudioTracks().forEach((track) => {
+          track.enabled = !micMuted;
+        });
+        callProcessingRef.current = false;
+        setCallState("Listening");
+      } else {
+        setCallState("Idle");
+      }
+    }
   };
 
   const startTalk = async () => {
     stopSpeaking();
     setPermissionError(null);
+    liveTranscriptRef.current = "";
+    setLiveTranscript("");
     if (!navigator.mediaDevices?.getUserMedia) {
       setPermissionError("Microphone recording is not supported in this browser.");
       return;
@@ -154,33 +242,49 @@ export default function AgentPage() {
         const transcript = Array.from(event.results)
           .map((result: any) => result[0]?.transcript)
           .join("");
+        liveTranscriptRef.current = transcript;
         setLiveTranscript(transcript);
       };
       recognition.onend = () => {
-        const transcript = liveTranscript.trim();
+        const transcript = liveTranscriptRef.current.trim();
+        recognitionRef.current = null;
+        setTalkListening(false);
         if (transcript) void submit(transcript);
+        liveTranscriptRef.current = "";
         setLiveTranscript("");
       };
       recognition.onerror = (event: any) => {
         setPermissionError(event.error === "not-allowed"
           ? "Microphone permission was denied."
           : "Speech recognition stopped. Try again.");
+        setTalkListening(false);
       };
-      recognition.start();
-      recognitionRef.current = recognition;
-      return;
+      try {
+        recognition.start();
+        recognitionRef.current = recognition;
+        setTalkListening(true);
+        return;
+      } catch {
+        recognitionRef.current = null;
+      }
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       mediaRef.current = stream;
-      const recorder = new MediaRecorder(stream);
+      const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"]
+        .find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       const chunks: Blob[] = [];
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
+        mediaRef.current = null;
+        setTalkListening(false);
         try {
           const transcript = await transcribeBlob(new Blob(chunks, { type: recorder.mimeType }));
           if (!transcript.trim()) throw new Error("No speech was detected.");
@@ -193,10 +297,9 @@ export default function AgentPage() {
       };
       recorderRef.current = recorder;
       recorder.start();
-      window.setTimeout(() => {
-        if (recorder.state !== "inactive") recorder.stop();
-      }, 6000);
+      setTalkListening(true);
     } catch (caught) {
+      setTalkListening(false);
       setPermissionError(
         caught instanceof Error && /not allowed|permission/i.test(caught.message)
           ? "Microphone permission was denied."
@@ -205,72 +308,185 @@ export default function AgentPage() {
     }
   };
 
+  const stopTalk = () => {
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      return;
+    }
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+  };
+
   const startCall = async () => {
     stopSpeaking();
     setCallSeconds(0);
     setCallState("Connecting");
     setPermissionError(null);
+    callActiveRef.current = true;
+    callProcessingRef.current = false;
+    callSpeechDetectedRef.current = false;
+    callConversationRef.current = [];
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!navigator.mediaDevices?.getUserMedia || !("MediaRecorder" in window) || !window.AudioContext) {
+        throw new Error("Live call audio is not supported in this browser. Use Talk mode instead.");
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       mediaRef.current = stream;
+      stream.getAudioTracks().forEach((track) => {
+        track.enabled = !micMuted;
+      });
+      const audioContext = new AudioContext();
+      await audioContext.resume();
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 1024;
+      audioContext.createMediaStreamSource(stream).connect(analyser);
+      callAudioContextRef.current = audioContext;
+      callAnalyserRef.current = analyser;
+      callSegmentStartedAtRef.current = currentTimestamp();
       setCallState("Listening");
-      const recorder = new MediaRecorder(stream);
+      const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"]
+        .find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       recorderRef.current = recorder;
       let chunks: Blob[] = [];
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunks.push(event.data);
       };
-      recorder.onstop = async () => {
-        if (chunks.length === 0) return;
-        setCallState("Thinking");
-        try {
-          const transcript = await transcribeBlob(new Blob(chunks, { type: recorder.mimeType }));
-          chunks = [];
-          if (transcript.trim()) {
-            setLiveTranscript((prev) => `${prev}${prev ? "\n" : ""}User: ${transcript}`);
-            await sendMessage(transcript, "call");
-            setCallState("Listening");
-          } else {
-            setCallState("Listening");
+      recorder.onstop = () => {
+        const audio = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        chunks = [];
+        const hasSpeech = callSpeechDetectedRef.current;
+        callSpeechDetectedRef.current = false;
+        const processTurn = async () => {
+          if (!hasSpeech || audio.size === 0) {
+            if (callActiveRef.current) {
+              callProcessingRef.current = false;
+              recorder.start(250);
+            }
+            return;
           }
-        } catch (caught) {
-          setCallState("Error");
-          setPermissionError(caught instanceof Error ? caught.message : "Call audio failed.");
-        }
+          setCallState("Thinking");
+          mediaRef.current?.getAudioTracks().forEach((track) => {
+            track.enabled = false;
+          });
+          try {
+            const transcript = (await transcribeBlob(audio)).trim();
+            if (!transcript) throw new Error("No speech was detected. Try speaking closer to the microphone.");
+            callConversationRef.current.push(`You: ${transcript}`);
+            liveTranscriptRef.current = transcript;
+            setLiveTranscript(transcript);
+            const result = await sendMessage(transcript, "call", undefined, false);
+            callConversationRef.current.push(`Agent: ${result.text}`);
+            if (callActiveRef.current) {
+              setCallState("Speaking");
+              await speak(result.text);
+            }
+          } catch (caught) {
+            const message = caught instanceof Error ? caught.message : "Call audio failed.";
+            setPermissionError(message);
+            if (callActiveRef.current) {
+              setCallState("Error");
+              callActiveRef.current = false;
+            }
+            if (callVadTimerRef.current !== null) {
+              window.clearInterval(callVadTimerRef.current);
+              callVadTimerRef.current = null;
+            }
+            mediaRef.current?.getTracks().forEach((track) => track.stop());
+            mediaRef.current = null;
+            if (callAudioContextRef.current?.state !== "closed") {
+              void callAudioContextRef.current?.close();
+            }
+          } finally {
+            if (callActiveRef.current) {
+              callProcessingRef.current = false;
+              callSilenceMsRef.current = 0;
+              callSegmentStartedAtRef.current = currentTimestamp();
+              mediaRef.current?.getAudioTracks().forEach((track) => {
+                track.enabled = !micMuted;
+              });
+              setCallState("Listening");
+              if (recorder.state === "inactive") recorder.start(250);
+            }
+          }
+        };
+        pendingCallTurnRef.current = processTurn();
       };
-      recorder.start();
-      const cycle = window.setInterval(() => {
-        if (recorder.state !== "inactive") recorder.stop();
-        window.setTimeout(() => {
-          if (mediaRef.current?.active && recorder.state === "inactive") {
-            chunks = [];
-            recorder.start();
-          }
-        }, 300);
-      }, 6000);
-      (recorder as any).__cycle = cycle;
-    } catch {
+      recorder.start(250);
+      const samples = new Uint8Array(analyser.fftSize);
+      callVadTimerRef.current = window.setInterval(() => {
+        if (!callActiveRef.current || callProcessingRef.current || recorder.state !== "recording") return;
+        analyser.getByteTimeDomainData(samples);
+        const sumSquares = samples.reduce((sum, sample) => {
+          const amplitude = (sample - 128) / 128;
+          return sum + amplitude * amplitude;
+        }, 0);
+        const rms = Math.sqrt(sumSquares / samples.length);
+        if (!micMuted && rms >= 0.025) {
+          callSpeechDetectedRef.current = true;
+          callSilenceMsRef.current = 0;
+          if (callSegmentStartedAtRef.current === 0) callSegmentStartedAtRef.current = currentTimestamp();
+        } else if (callSpeechDetectedRef.current) {
+          callSilenceMsRef.current += 100;
+        }
+        const maxTurnReached = currentTimestamp() - callSegmentStartedAtRef.current >= 15_000;
+        if (callSpeechDetectedRef.current && (callSilenceMsRef.current >= 1_200 || maxTurnReached)) {
+          callProcessingRef.current = true;
+          recorder.stop();
+        }
+      }, 100);
+    } catch (caught) {
+      callActiveRef.current = false;
+      mediaRef.current?.getTracks().forEach((track) => track.stop());
+      mediaRef.current = null;
+      if (callAudioContextRef.current?.state !== "closed") {
+        await callAudioContextRef.current?.close();
+      }
+      callAudioContextRef.current = null;
       setCallState("Error");
-      setPermissionError("Microphone permission was denied or the call device is unavailable.");
+      setPermissionError(
+        caught instanceof Error
+          ? caught.message
+          : "Microphone permission was denied or the call device is unavailable."
+      );
     }
   };
 
-  const stopCall = () => {
-    const recorder = recorderRef.current as any;
-    if (recorder?.__cycle) window.clearInterval(recorder.__cycle);
-    if (recorder?.state !== "inactive") recorder?.stop();
+  const stopCall = async () => {
+    callActiveRef.current = false;
+    callProcessingRef.current = true;
+    if (callVadTimerRef.current !== null) {
+      window.clearInterval(callVadTimerRef.current);
+      callVadTimerRef.current = null;
+    }
+    stopSpeaking();
+    const recorder = recorderRef.current;
+    if (recorder?.state === "recording") {
+      const stopped = new Promise<void>((resolve) => {
+        recorder.addEventListener("stop", () => resolve(), { once: true });
+      });
+      recorder.stop();
+      await stopped;
+    }
     mediaRef.current?.getTracks().forEach((track) => track.stop());
     mediaRef.current = null;
-    const userTurns = turns.filter((turn) => turn.mode === "call");
-    const summary = userTurns.length
-      ? `Conversation preserved with ${userTurns.length} call turns. Review the transcript and prioritize the most recent safety warnings.`
-      : "No call conversation was recorded.";
+    await pendingCallTurnRef.current;
+    await callAudioContextRef.current?.close();
+    callAudioContextRef.current = null;
+    callAnalyserRef.current = null;
+    const callTurns = turnsRef.current.filter((turn) => turn.mode === "call");
+    const latestGuidance = callTurns
+      .filter((turn) => turn.role === "assistant")
+      .slice(-2)
+      .map((turn) => turn.content.trim().slice(0, 320));
+    const summary = latestGuidance.length
+      ? `Key Findings & Next Steps\nBased on the latest agent guidance:\n${latestGuidance.map((text) => `- ${text}`).join("\n")}`
+      : "Key Findings & Next Steps\nNo completed agent response was recorded during this call.";
     endCall(summary);
   };
 
-  const reconnectCall = () => {
-    setCallState("Idle");
-  };
+  const reconnectCall = () => void startCall();
 
   return (
     <div className="space-y-5">
@@ -333,7 +549,20 @@ export default function AgentPage() {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={turn.imageUrl} alt="Follow-up diagnostic" className="max-h-48 rounded-lg mb-3" />
                 )}
-                {turn.content}
+                <div className="space-y-1">
+                  {turn.content.split("\n").map((line, index) => {
+                    const heading = line.match(/^\*\*(.+)\*\*$/);
+                    const listItem = line.match(/^-\s+(.+)$/);
+                    const numberedItem = line.match(/^\d+\.\s+(.+)$/);
+                    if (heading) {
+                      return <div key={`${turn.id}-${index}`} className="pt-1 font-semibold text-emerald-200">{heading[1]}</div>;
+                    }
+                    if (listItem || numberedItem) {
+                      return <div key={`${turn.id}-${index}`} className="pl-2 before:mr-2 before:text-emerald-400 before:content-['•']">{listItem?.[1] ?? numberedItem?.[1]}</div>;
+                    }
+                    return <div key={`${turn.id}-${index}`}>{line}</div>;
+                  })}
+                </div>
               </div>
             ))}
             {isThinking && (
@@ -347,8 +576,9 @@ export default function AgentPage() {
                 <button
                   key={prompt}
                   type="button"
+                  disabled={isThinking}
                   onClick={() => void submit(prompt)}
-                  className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20"
+                  className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50"
                 >
                   {prompt}
                 </button>
@@ -370,7 +600,7 @@ export default function AgentPage() {
                   className="hidden"
                   onChange={(event) => void handleImage(event.target.files?.[0])}
                 />
-                <Mic className="w-4 h-4" />
+                <ImagePlus className="w-4 h-4" />
               </label>
               <textarea
                 value={input}
@@ -407,7 +637,7 @@ export default function AgentPage() {
           <div>
             <div className="text-sm font-semibold text-slate-100">Push to Talk</div>
             <div className="mt-1 min-h-12 max-w-xl text-xs text-slate-400">
-              {liveTranscript || "Tap the microphone, speak, then stop to send."}
+              {liveTranscript || (talkListening ? "Listening. Tap Stop listening to send your turn." : "Tap the microphone, speak, then stop to send.")}
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 max-w-3xl">
@@ -415,6 +645,7 @@ export default function AgentPage() {
               <button
                 key={prompt}
                 type="button"
+                disabled={isThinking}
                 onClick={() => void submit(prompt)}
                 className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
               >
@@ -424,12 +655,16 @@ export default function AgentPage() {
           </div>
           <button
             type="button"
-            onClick={() => void startTalk()}
+            onClick={() => talkListening ? stopTalk() : void startTalk()}
             disabled={isThinking}
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-bold text-slate-950 disabled:opacity-50"
           >
-            <Mic className="w-4 h-4" />
-            Start Listening
+            {talkListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            {talkListening ? "Stop Listening" : "Start Listening"}
+          </button>
+          <button type="button" onClick={() => setMuted(!muted)} className="inline-flex items-center gap-2 text-xs text-slate-400">
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? "Unmute playback" : "Mute playback"}
           </button>
           <button type="button" onClick={stopSpeaking} className="inline-flex items-center gap-2 text-xs text-slate-400">
             <CircleStop className="w-4 h-4" />
@@ -465,8 +700,9 @@ export default function AgentPage() {
                 <button
                   key={prompt}
                   type="button"
-                  onClick={() => void sendMessage(prompt, "call")}
-                  className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200"
+                  disabled={isThinking}
+                  onClick={() => void askCallPrompt(prompt)}
+                  className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200 disabled:opacity-50"
                 >
                   {prompt}
                 </button>

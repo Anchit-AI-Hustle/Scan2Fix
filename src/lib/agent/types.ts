@@ -40,6 +40,12 @@ export const AgentResponseSchema = z.object({
   safetyWarning: z.string().nullable(),
 });
 
+export const AgentModelResponseSchema = z.object({
+  text: z.string().trim().min(1),
+  suggestedPrompts: z.array(z.string().trim().min(1).max(160)).max(5).optional(),
+  safetyWarning: z.string().nullable().optional(),
+});
+
 export type AgentAssessmentContext = z.infer<typeof AgentAssessmentContextSchema>;
 export type AgentChatRequest = z.infer<typeof AgentChatRequestSchema>;
 export type AgentResponse = z.infer<typeof AgentResponseSchema>;

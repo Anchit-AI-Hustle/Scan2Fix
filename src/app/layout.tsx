@@ -7,8 +7,17 @@ import { AgentProvider } from "@/context/AgentContext";
 export const metadata: Metadata = {
   title: "Scan2Fix - Universal Electrical Appliance & Vehicle Diagnostics",
   description:
-    "Scan any electrical appliance — AC, fridge, TV, washing machine, geyser, inverter, microwave, or car OBD-II — via BLE/USB smart probes, error-code decoder, acoustic check, or live simulator.",
+    "Scan appliances and vehicles using compatible BLE or USB telemetry, decode error codes, check acoustic symptoms, or try clearly labeled simulator data.",
   manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Scan2Fix",
+  },
+  icons: {
+    icon: "/icons/icon-192.png",
+    apple: "/icons/icon-192.png",
+  },
 };
 
 export const viewport: Viewport = {

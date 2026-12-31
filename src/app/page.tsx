@@ -81,7 +81,7 @@ export default function CommandCenterPage() {
               Select Any Smart Light, Bluetooth Device, Appliance or Vehicle
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              One universal diagnostic &amp; direct auto-fix scanner for Smart Lights, BLE/IoT Devices, AC, Fridge, TV, Washer, Microwave, Geyser, Inverter, Car OBD-II, or anything electrical.
+              Select an appliance category, connect compatible telemetry hardware, or choose an explicitly labeled simulator demo.
             </p>
           </div>
           <Link
@@ -124,7 +124,14 @@ export default function CommandCenterPage() {
       {/* Hero Health Score + Action Card */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 flex flex-col lg:flex-row items-center justify-between gap-6">
         <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
-          <ScoreGauge score={report.overallScore} grade={report.grade} />
+          {report.overallScore === null ? (
+            <div className="flex h-[156px] w-[156px] shrink-0 flex-col items-center justify-center rounded-full border-4 border-slate-800 text-center">
+              <span className="text-sm font-bold text-slate-200">Not assessed</span>
+              <span className="mt-1 px-4 text-[10px] text-slate-500">No measured data</span>
+            </div>
+          ) : (
+            <ScoreGauge score={report.overallScore} grade={report.grade} />
+          )}
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[11px] font-mono">
               <ApplianceIcon
@@ -138,7 +145,11 @@ export default function CommandCenterPage() {
             </h1>
             <p className="text-sm text-slate-300">{report.verdict}</p>
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-1 text-xs font-mono text-slate-400">
-              <span>Rated: {activeAppliance.ratedVoltageV}V / {activeAppliance.ratedPowerW}W</span>
+              <span>
+                {activeAppliance.ratedVoltageV > 0 && activeAppliance.ratedPowerW > 0
+                  ? `Rated: ${activeAppliance.ratedVoltageV}V / ${activeAppliance.ratedPowerW}W`
+                  : "Ratings: not provided"}
+              </span>
               <span>•</span>
               <span>Active Faults: {report.faults.length}</span>
               {report.repairs.length > 0 && (
@@ -227,7 +238,9 @@ export default function CommandCenterPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {report.subsystems.map((sub) => {
               const barColor =
-                sub.score >= 82
+                sub.score === null
+                  ? "bg-slate-700"
+                  : sub.score >= 82
                   ? "bg-emerald-500"
                   : sub.score >= 60
                   ? "bg-amber-500"
@@ -240,13 +253,13 @@ export default function CommandCenterPage() {
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-200">{sub.name}</span>
                     <span className="font-mono tabular-nums font-bold text-slate-100">
-                      {sub.score}/100
+                      {sub.score === null ? "Not assessed" : `${sub.score}/100`}
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
                     <div
                       className={`h-full ${barColor}`}
-                      style={{ width: `${sub.score}%` }}
+                      style={{ width: `${sub.score ?? 0}%` }}
                     />
                   </div>
                   <p className="text-[11px] text-slate-400 truncate">
@@ -276,9 +289,13 @@ export default function CommandCenterPage() {
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-emerald-200 flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               <div>
-                <div className="font-semibold">No active repairs needed</div>
+                <div className="font-semibold">
+                  {report.overallScore === null ? "No verified diagnostic data" : "No active repairs identified"}
+                </div>
                 <p className="text-emerald-200/80 mt-0.5">
-                  All probed electrical metrics are within healthy factory limits.
+                  {report.overallScore === null
+                    ? "Connect a compatible device, run a simulator demo, or enter a fault code to start an assessment."
+                    : "No repair items were derived from the measurements and checks currently available."}
                 </p>
               </div>
             </div>

@@ -27,8 +27,6 @@ import {
   ChecklistStatus,
   ConnectionStatus,
   DiagnosticReport,
-  DirectFixActionId,
-  DirectFixResult,
   FaultCode,
   LiveDataPoint,
   ScanSnapshot,
@@ -39,7 +37,9 @@ import {
 import {
   connectBleHardware,
   connectSerialHardware,
-  executeDirectFixCommand,
+  disconnectBleHardware,
+  disconnectSerialHardware,
+  emptyTelemetryFrame,
   generateSimulatedFrame,
   getPresetById,
   runAcousticMicCheck,
@@ -56,38 +56,38 @@ import {
 const INITIAL_STAGES: ScanStage[] = [
   {
     id: 1,
-    label: "Transport & BLE GATT Handshake",
-    detail: "Verify BLE smart device, USB Serial bridge, or live simulator bus",
+    label: "Target and connection",
+    detail: "Check the selected device and connected data source",
     status: "idle",
   },
   {
     id: 2,
-    label: "Power, Flicker & Battery Sweep",
-    detail: "Probe V_AC, I_RMS, P_ACT, Power Factor, PWM Flicker & Battery %",
+    label: "Available telemetry",
+    detail: "Review measurement fields received from the selected source",
     status: "idle",
   },
   {
     id: 3,
-    label: "Earth Leakage & Thermal Envelope",
-    detail: "Check ground leakage (mA), LED/motor heatsink temp & inrush peak",
+    label: "Safety and temperature data",
+    detail: "Review any measured leakage or temperature values",
     status: "idle",
   },
   {
     id: 4,
-    label: "Fault Code / Blink / BLE Sweep",
-    detail: "Decode display codes, LED blinks, BLE link drops & OBD-II DTCs",
+    label: "Fault code analysis",
+    detail: "Review detected or manually entered device codes",
     status: "idle",
   },
   {
     id: 5,
-    label: "Acoustic & Coil-Whine Profile",
-    detail: "Analyze hum, LED driver whine, bearing rattle & compressor resonance",
+    label: "Acoustic check",
+    detail: "Review microphone analysis if one was performed",
     status: "idle",
   },
   {
     id: 6,
-    label: "8-Subsystem Rubric & Auto-Fix Plan",
-    detail: "Compute 0-100 health score, direct auto-fixes & INR repair queue",
+    label: "Report and repair guidance",
+    detail: "Report only measurements and checks available for this device",
     status: "idle",
   },
 ];
@@ -106,8 +106,6 @@ interface Scan2FixContextValue {
   report: DiagnosticReport;
   isScanning: boolean;
   scanStages: ScanStage[];
-  isFixing: boolean;
-  fixHistory: DirectFixResult[];
   isMicChecking: boolean;
   micError: string | null;
   liveSeries: LiveDataPoint[];
@@ -124,12 +122,6 @@ interface Scan2FixContextValue {
   connectSerial: () => Promise<void>;
   useSimulator: () => void;
   runFullScan: () => Promise<void>;
-  applyDirectFix: (
-    actionId: DirectFixActionId,
-    faultCode: string,
-    label: string
-  ) => Promise<DirectFixResult>;
-  applyAllAutoFixes: () => Promise<DirectFixResult[]>;
   addManualFault: (rawCode: string) => void;
   removeFault: (code: string) => void;
   clearAllFaults: () => void;
@@ -153,25 +145,41 @@ function makeDefaultApplianceFromPreset(presetId: string): ApplianceProfile {
   };
 }
 
+function makeUnspecifiedAppliance(category: ApplianceCategory): ApplianceProfile {
+  const meta = APPLIANCE_CATEGORIES.find((item) => item.id === category);
+  if (!meta) throw new Error(`Unknown appliance category: ${category}`);
+  return {
+    id: `app-${category}-unassigned`,
+    name: meta.label,
+    category,
+    brand: "Unspecified",
+    model: "Unspecified",
+    serialOrVin: "",
+    ratedVoltageV: meta.defaultVoltageV,
+    ratedPowerW: meta.defaultPowerW,
+    ratedCurrentA: meta.defaultCurrentA,
+    ageYears: 0,
+    location: "Not specified",
+    notes: "",
+    createdAt: new Date().toISOString(),
+  };
+}
+
 export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
   const initialPreset = SIMULATOR_PRESETS[0];
 
   const [transportType, setTransportType] =
-    useState<TransportType>("simulator");
+    useState<TransportType>("manual");
   const [connectionStatus, setConnectionStatus] =
-    useState<ConnectionStatus>("connected");
+    useState<ConnectionStatus>("disconnected");
   const [protocol, setProtocol] = useState<string>(
-    "Universal Physics Simulator (BLE / Smart Lights / Serial / OBD-II)"
+    "No device connected"
   );
-  const [deviceName, setDeviceName] = useState<string>(
-    "Scan2Fix Virtual Probe"
-  );
+  const [deviceName, setDeviceName] = useState<string>("No device connected");
   const [bleProfile, setBleProfile] = useState<BleDeviceProfile | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
-  const [activePresetId, setActivePresetId] = useState<string>(
-    initialPreset.id
-  );
+  const [activePresetId, setActivePresetId] = useState<string>("");
   const [metricOverrides, setMetricOverrides] = useState<
     Partial<Record<string, number>>
   >({});
@@ -179,43 +187,29 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
     SIMULATOR_PRESETS.slice(0, 5).map((p) => makeDefaultApplianceFromPreset(p.id))
   );
   const [activeAppliance, setActiveAppliance] = useState<ApplianceProfile>(() =>
-    makeDefaultApplianceFromPreset(initialPreset.id)
+    makeUnspecifiedAppliance(initialPreset.category)
   );
   const [snapshots, setSnapshots] = useState<ScanSnapshot[]>([]);
 
   const [sensors, setSensors] = useState<Record<string, SensorReading>>(
-    () => generateSimulatedFrame(initialPreset, initialPreset.category, 1).sensors
+    emptyTelemetryFrame
   );
-  const [activeFaults, setActiveFaults] = useState<FaultCode[]>(() =>
-    initialPreset.faultCodes.map((c) => lookupFaultCode(c, initialPreset.category))
-  );
+  const [activeFaults, setActiveFaults] = useState<FaultCode[]>([]);
   const [checklist, setChecklist] = useState<ChecklistItem[]>(() =>
     getDefaultChecklist(initialPreset.category)
   );
-  const [acoustic, setAcoustic] = useState<AcousticSample | null>({
-    timestamp: 0,
-    peakHz: initialPreset.acousticPeakHz,
-    rmsDb: initialPreset.acousticRmsDb,
-    anomalyScore: initialPreset.acousticVerdict === "normal" ? 12 : 64,
-    verdict: initialPreset.acousticVerdict,
-    notes:
-      initialPreset.acousticVerdict === "normal"
-        ? "Smooth acoustic baseline within normal dB floor."
-        : `Detected ${initialPreset.acousticVerdict} signature around ${initialPreset.acousticPeakHz} Hz (${initialPreset.acousticRmsDb} dB).`,
-  });
+  const [acoustic, setAcoustic] = useState<AcousticSample | null>(null);
 
   const [isScanning, setIsScanning] = useState(false);
   const [scanStages, setScanStages] = useState<ScanStage[]>(INITIAL_STAGES);
-  const [isFixing, setIsFixing] = useState(false);
-  const [fixHistory, setFixHistory] = useState<DirectFixResult[]>([]);
   const [isMicChecking, setIsMicChecking] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
 
   const [liveSeries, setLiveSeries] = useState<LiveDataPoint[]>([]);
-  const [isStreaming, setIsStreaming] = useState(true);
+  const [isStreaming, setIsStreaming] = useState(false);
   const [rawLog, setRawLog] = useState<string[]>([
-    "Scan2Fix Universal Diagnostic Bus initialized.",
-    "Supports Smart Lights, BLE/IoT Devices, Home Appliances, and Car OBD-II.",
+    "Scan2Fix ready. No hardware is connected.",
+    "Telemetry and repair status remain unassessed until measured or entered.",
   ]);
 
   const tickRef = useRef(1);
@@ -232,7 +226,7 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!isStreaming || connectionStatus !== "connected") return;
+    if (!isStreaming || connectionStatus !== "connected" || transportType !== "simulator") return;
     const preset = getPresetById(activePresetId);
 
     const timer = setInterval(() => {
@@ -266,6 +260,7 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
     activePresetId,
     activeAppliance.category,
     metricOverrides,
+    transportType,
   ]);
 
   const report = useMemo<DiagnosticReport>(() => {
@@ -291,10 +286,23 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   const selectPreset = useCallback((presetId: string) => {
-    const preset = getPresetById(presetId);
+    const preset = SIMULATOR_PRESETS.find((item) => item.id === presetId);
+    if (!preset) {
+      setConnectionError(`Unknown simulator scenario: ${presetId}`);
+      return;
+    }
+    disconnectBleHardware();
+    void disconnectSerialHardware().catch((error: unknown) => {
+      setConnectionError(error instanceof Error ? error.message : "Could not close the serial connection.");
+    });
     setActivePresetId(preset.id);
     setMetricOverrides({});
-    setFixHistory([]);
+    setTransportType("simulator");
+    setConnectionStatus("connected");
+    setConnectionError(null);
+    setBleProfile(null);
+    setDeviceName("Scan2Fix Simulator");
+    setProtocol(`Simulator preset: ${preset.label}`);
     const app = makeDefaultApplianceFromPreset(preset.id);
     setActiveAppliance(app);
     const frame = generateSimulatedFrame(preset, preset.category, 1);
@@ -318,61 +326,58 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
     setScanStages(INITIAL_STAGES);
     setRawLog((prev) => [
       ...prev.slice(-24),
-      `Loaded profile: ${preset.label} (${preset.category.toUpperCase()})`,
+      `Explicitly selected simulator preset: ${preset.label} (${preset.category.toUpperCase()})`,
     ]);
   }, []);
 
-  const selectCategory = useCallback(
-    (category: ApplianceCategory) => {
-      const matchingPreset = SIMULATOR_PRESETS.find(
-        (p) => p.category === category
-      );
-      if (matchingPreset) {
-        selectPreset(matchingPreset.id);
-        return;
-      }
+  const selectCategory = useCallback((category: ApplianceCategory) => {
       const meta =
         APPLIANCE_CATEGORIES.find((c) => c.id === category) ??
         APPLIANCE_CATEGORIES[APPLIANCE_CATEGORIES.length - 1];
-      setMetricOverrides({});
-      setFixHistory([]);
-      setActiveAppliance({
-        id: `app-${category}-${Date.now()}`,
-        name: `My ${meta.label}`,
-        category,
-        brand: "Universal",
-        model: "Standard",
-        serialOrVin: "NOT-SET",
-        ratedVoltageV: meta.defaultVoltageV,
-        ratedPowerW: meta.defaultPowerW,
-        ratedCurrentA: meta.defaultCurrentA,
-        ageYears: 2,
-        location: "Home",
-        notes: "",
-        createdAt: new Date().toISOString(),
+      disconnectBleHardware();
+      void disconnectSerialHardware().catch((error: unknown) => {
+        setConnectionError(error instanceof Error ? error.message : "Could not close the serial connection.");
       });
+      setMetricOverrides({});
+      setActivePresetId("");
+      setActiveAppliance(makeUnspecifiedAppliance(category));
+      setTransportType("manual");
+      setConnectionStatus("disconnected");
+      setConnectionError(null);
+      setBleProfile(null);
+      setDeviceName("No device connected");
+      setProtocol("No device connected");
+      setSensors(emptyTelemetryFrame());
+      setAcoustic(null);
       setChecklist(getDefaultChecklist(category));
       setActiveFaults([]);
       setScanStages(INITIAL_STAGES);
-    },
-    [selectPreset]
-  );
+      setLiveSeries([]);
+      setRawLog((prev) => [...prev.slice(-24), `Selected device category: ${meta.label}. No measurements loaded.`]);
+  }, []);
 
   const selectAppliance = useCallback(
     (applianceId: string) => {
       const found = appliances.find((a) => a.id === applianceId);
       if (!found) return;
+      disconnectBleHardware();
+      void disconnectSerialHardware().catch((error: unknown) => {
+        setConnectionError(error instanceof Error ? error.message : "Could not close the serial connection.");
+      });
       setMetricOverrides({});
       setActiveAppliance(found);
+      setActivePresetId("");
+      setTransportType("manual");
+      setConnectionStatus("disconnected");
+      setConnectionError(null);
+      setBleProfile(null);
+      setDeviceName("No device connected");
+      setProtocol("Saved device profile selected; no hardware connected");
+      setSensors(emptyTelemetryFrame());
+      setActiveFaults([]);
+      setAcoustic(null);
+      setLiveSeries([]);
       setChecklist(getDefaultChecklist(found.category));
-      const matchingPreset = SIMULATOR_PRESETS.find(
-        (p) => p.category === found.category
-      );
-      if (matchingPreset) {
-        setActivePresetId(matchingPreset.id);
-        const frame = generateSimulatedFrame(matchingPreset, found.category, 1);
-        setSensors(frame.sensors);
-      }
     },
     [appliances]
   );
@@ -386,7 +391,16 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
       };
       setAppliances((prev) => [created, ...prev]);
       setActiveAppliance(created);
+      setActivePresetId("");
+      setTransportType("manual");
+      setConnectionStatus("disconnected");
+      setDeviceName("No device connected");
+      setProtocol("Saved device profile selected; no hardware connected");
+      setSensors(emptyTelemetryFrame());
+      setActiveFaults([]);
+      setAcoustic(null);
       setChecklist(getDefaultChecklist(created.category));
+      setLiveSeries([]);
       await saveAppliance(created);
       return created;
     },
@@ -401,6 +415,28 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
   const connectBle = useCallback(async () => {
     setConnectionStatus("connecting");
     setConnectionError(null);
+    if (transportType === "simulator") {
+      setActiveAppliance(makeUnspecifiedAppliance(activeAppliance.category));
+      setChecklist(getDefaultChecklist(activeAppliance.category));
+    }
+    setMetricOverrides({});
+    setSensors(emptyTelemetryFrame());
+    setActiveFaults([]);
+    setAcoustic(null);
+    setLiveSeries([]);
+    try {
+      await disconnectSerialHardware();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not close the serial connection.";
+      setConnectionStatus("disconnected");
+      setTransportType("manual");
+      setDeviceName("No device connected");
+      setProtocol("No device connected");
+      setConnectionError(message);
+      setRawLog((prev) => [...prev.slice(-24), `Serial disconnect failed: ${message}`]);
+      return;
+    }
+    disconnectBleHardware();
     const res = await connectBleHardware();
     if (res.ok && res.bleProfile) {
       setTransportType("ble");
@@ -409,70 +445,9 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
       setProtocol(res.protocol || "BLE GATT");
       setBleProfile(res.bleProfile);
 
-      // Feed real BLE Battery % and Handshake Latency directly into live metrics!
-      const overrides: Partial<Record<string, number>> = {
-        BLE_LAT: res.bleProfile.handshakeMs,
-      };
-      if (
-        res.bleProfile.batteryPct !== null &&
-        res.bleProfile.batteryPct !== undefined
-      ) {
-        overrides.BATT_PCT = res.bleProfile.batteryPct;
-      }
-      setMetricOverrides((prev) => ({ ...prev, ...overrides }));
-
-      // Auto-select smart_bt or lighting profile based on device name
-      const lower = res.bleProfile.name.toLowerCase();
-      const identity = [
-        res.bleProfile.manufacturer,
-        res.bleProfile.model,
-        res.bleProfile.name,
-      ].filter(Boolean).join(" ").toLowerCase();
-      const inferredCat: ApplianceCategory =
-        identity.includes("bulb") ||
-        identity.includes("light") ||
-        identity.includes("led") ||
-        identity.includes("wiz") ||
-        identity.includes("hue") ||
-        identity.includes("lamp")
-          ? "lighting"
-          : identity.includes("obd") || identity.includes("vgate") || identity.includes("elm")
-          ? "car"
-          : "smart_bt";
-      const deviceLabel =
-        identity.includes("bulb") || identity.includes("light")
-          ? "Smart Light"
-          : identity.includes("obd") || identity.includes("elm")
-          ? "Vehicle OBD-II Probe"
-          : res.bleProfile.name.toLowerCase().startsWith("unnamed")
-          ? "Bluetooth Smart Device"
-          : res.bleProfile.name;
-      const purpose =
-        inferredCat === "lighting"
-          ? "LED flicker, PWM driver, thermal, and BLE link inspection"
-          : inferredCat === "car"
-          ? "OBD-II fault, 12V bus, and vehicle telemetry inspection"
-          : "Bluetooth link, battery, control, and telemetry inspection";
-
-      setActiveAppliance({
-        id: `ble-${res.bleProfile.id}`,
-        name: deviceLabel,
-        category: inferredCat,
-        brand: res.bleProfile.manufacturer || "Bluetooth Device",
-        model: res.bleProfile.model || res.bleProfile.services[0] || "BLE GATT",
-        serialOrVin: res.bleProfile.id.slice(0, 16),
-        ratedVoltageV: inferredCat === "lighting" ? 230 : inferredCat === "car" ? 14.2 : 5,
-        ratedPowerW: inferredCat === "lighting" ? 12 : 15,
-        ratedCurrentA: 1.0,
-        ageYears: 1,
-        location: "Paired via Bluetooth",
-        notes: [
-          purpose,
-          res.bleProfile.firmware ? `Firmware ${res.bleProfile.firmware}` : "",
-        ].filter(Boolean).join(" | "),
-        createdAt: new Date().toISOString(),
-      });
-      setChecklist(getDefaultChecklist(inferredCat));
+      setActiveFaults([]);
+      setAcoustic(null);
+      setLiveSeries([]);
 
       setRawLog((prev) => [
         ...prev.slice(-24),
@@ -483,164 +458,146 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         }`,
       ]);
     } else {
-      setConnectionStatus("connected");
-      setTransportType("simulator");
+      setConnectionStatus("disconnected");
+      setTransportType("manual");
+      setDeviceName("No device connected");
+      setProtocol("No device connected");
       setConnectionError(res.error || "BLE pairing failed.");
+      setBleProfile(null);
       setRawLog((prev) => [...prev.slice(-24), `BLE Error: ${res.error}`]);
     }
-  }, []);
+  }, [activeAppliance.category, transportType]);
 
   const connectSerial = useCallback(async () => {
     setConnectionStatus("connecting");
     setConnectionError(null);
-    const res = await connectSerialHardware();
+    setMetricOverrides({});
+    setSensors(emptyTelemetryFrame());
+    setActiveFaults([]);
+    setAcoustic(null);
+    setLiveSeries([]);
+    disconnectBleHardware();
+    const res = await connectSerialHardware(
+      activeAppliance.category,
+      (readings) => {
+        setSensors(readings);
+        const now = new Date();
+        setLiveSeries((previous) => [
+          ...previous.slice(-39),
+          {
+            time: now.toTimeString().slice(0, 8),
+            timestamp: now.getTime(),
+            voltage: readings.V_AC?.value ?? 0,
+            current: readings.I_RMS?.value ?? 0,
+            power: readings.P_ACT?.value ?? 0,
+            powerFactor: readings.PF?.value ?? 0,
+            temp: readings.TEMP_INT?.value ?? 0,
+          },
+        ]);
+      },
+      (message) => {
+        setConnectionError(message);
+        setRawLog((prev) => [...prev.slice(-24), `Serial telemetry: ${message}`]);
+      }
+    );
     if (res.ok) {
       setTransportType("serial");
       setConnectionStatus("connected");
       setDeviceName(res.deviceName || "USB Serial Probe");
       setProtocol(res.protocol || "Web Serial 115200");
+      setActiveFaults([]);
+      setAcoustic(null);
+      setLiveSeries([]);
       setRawLog((prev) => [
         ...prev.slice(-24),
         `USB Serial Connected: ${res.protocol}`,
       ]);
     } else {
-      setConnectionStatus("connected");
-      setTransportType("simulator");
+      setConnectionStatus("disconnected");
+      setTransportType("manual");
+      setDeviceName("No device connected");
+      setProtocol("No device connected");
       setConnectionError(res.error || "USB Serial connection failed.");
       setRawLog((prev) => [...prev.slice(-24), `Serial Error: ${res.error}`]);
     }
-  }, []);
+  }, [activeAppliance.category]);
 
   const useSimulator = useCallback(() => {
+    const preset = SIMULATOR_PRESETS.find(
+      (item) => item.category === activeAppliance.category
+    );
+    if (!preset) {
+      setConnectionError(
+        `No simulator scenario is available for ${activeAppliance.name}. Select a supported scenario or connect a data source.`
+      );
+      return;
+    }
+    setActivePresetId(preset.id);
+    setMetricOverrides({});
+    const frame = generateSimulatedFrame(preset, activeAppliance.category, 1);
+    setSensors(frame.sensors);
+    setActiveFaults(preset.faultCodes.map((code) => lookupFaultCode(code, preset.category)));
+    setAcoustic({
+      timestamp: Date.now(),
+      peakHz: preset.acousticPeakHz,
+      rmsDb: preset.acousticRmsDb,
+      anomalyScore: preset.acousticVerdict === "normal" ? 12 : 64,
+      verdict: preset.acousticVerdict,
+      notes: `Simulated ${preset.acousticVerdict} signature for demo only.`,
+    });
     setTransportType("simulator");
     setConnectionStatus("connected");
     setConnectionError(null);
     setBleProfile(null);
-    setDeviceName("Scan2Fix Virtual Probe");
-    setProtocol("Universal Physics Simulator (BLE / Smart Lights / Serial / OBD-II)");
-  }, []);
-
-  const applyDirectFix = useCallback(
-    async (actionId: DirectFixActionId, faultCode: string, label: string) => {
-      setIsFixing(true);
-      const res = await executeDirectFixCommand({
-        actionId,
-        faultCode,
-        label,
-        isLiveBle: transportType === "ble",
-      });
-      if (!res.ok) {
-        setFixHistory((prev) => [res, ...prev.slice(0, 14)]);
-        setRawLog((prev) => [
-          ...prev.slice(-24),
-          `AUTO-FIX [${faultCode}] FAILED: ${res.summary}`,
-        ]);
-        setIsFixing(false);
-        return res;
-      }
-
-      // Apply verified electrical / wireless metric improvements after fix
-      const nextOverrides: Partial<Record<string, number>> = {};
-      if (actionId === "led_pwm_reset") {
-        nextOverrides.FLICKER = 3;
-        nextOverrides.PF = 0.91;
-        nextOverrides.V_RIPPLE = 32;
-        setAcoustic((prev) =>
-          prev
-            ? {
-                ...prev,
-                verdict: "normal",
-                peakHz: 95,
-                rmsDb: 36,
-                anomalyScore: 8,
-                notes: "Driver coil whine resolved after PWM reset.",
-              }
-            : prev
-        );
-      } else if (actionId === "led_thermal_cap") {
-        nextOverrides.TEMP_INT = 56.5;
-        nextOverrides.DUTY = 75;
-      } else if (actionId === "led_ble_resync") {
-        nextOverrides.BLE_LAT = 68;
-      } else if (actionId === "bt_gatt_refresh") {
-        nextOverrides.BLE_LAT = 58;
-      } else if (actionId === "bt_eco_mode") {
-        nextOverrides.P_STBY = 0.4;
-        nextOverrides.BATT_PCT = Math.max(
-          38,
-          sensors.BATT_PCT?.value ?? 38
-        );
-      } else if (actionId === "bt_soft_reboot") {
-        nextOverrides.BLE_LAT = 72;
-        nextOverrides.V_RIPPLE = 28;
-      } else if (actionId === "plug_power_cycle") {
-        nextOverrides.I_LEAK = 0.3;
-        nextOverrides.P_ACT = 1;
-      }
-
-      if (Object.keys(nextOverrides).length > 0) {
-        setMetricOverrides((prev) => {
-          const merged = { ...prev, ...nextOverrides };
-          const preset = getPresetById(activePresetId);
-          const frame = generateSimulatedFrame(
-            preset,
-            activeAppliance.category,
-            tickRef.current + 1,
-            merged
-          );
-          setSensors(frame.sensors);
-          return merged;
-        });
-      }
-
-      // Remove resolved fault from active queue
-      setActiveFaults((prev) =>
-        prev.filter((f) => f.code.toUpperCase() !== faultCode.toUpperCase())
-      );
-
-      setFixHistory((prev) => [res, ...prev.slice(0, 14)]);
-      setRawLog((prev) => [
-        ...prev.slice(-24),
-        `AUTO-FIX [${faultCode}] TX: ${res.commandSent}`,
-        `AUTO-FIX [${faultCode}] OK: ${res.summary}`,
-      ]);
-      setIsFixing(false);
-      return res;
-    },
-    [transportType, activePresetId, activeAppliance.category, sensors.BATT_PCT?.value]
-  );
-
-  const applyAllAutoFixes = useCallback(async () => {
-    const fixables = report.faults.filter((f) => Boolean(f.autoFixAction));
-    const results: DirectFixResult[] = [];
-    for (const f of fixables) {
-      if (!f.autoFixAction) continue;
-      const r = await applyDirectFix(
-        f.autoFixAction,
-        f.code,
-        f.autoFixLabel || f.title
-      );
-      results.push(r);
-      await new Promise((res) => setTimeout(res, 180));
-    }
-    return results;
-  }, [report.faults, applyDirectFix]);
+    setDeviceName("Scan2Fix Simulator");
+    setProtocol(`Simulator preset: ${preset.label}`);
+    setLiveSeries([]);
+  }, [activeAppliance.category, activeAppliance.name]);
 
   const runFullScan = useCallback(async () => {
     if (isScanning) return;
+    if (connectionStatus !== "connected") {
+      setConnectionError("Connect a BLE or serial adapter, or explicitly select a simulator preset before scanning.");
+      return;
+    }
     setIsScanning(true);
     setScanStages(INITIAL_STAGES.map((s) => ({ ...s, status: "idle" })));
 
     const preset = getPresetById(activePresetId);
+    let scanSensors = sensors;
+    if (transportType === "simulator") {
+      const frame = generateSimulatedFrame(
+        preset,
+        activeAppliance.category,
+        tickRef.current + 1,
+        metricOverrides
+      );
+      setSensors(frame.sensors);
+      scanSensors = frame.sensors;
+    }
+    const supportedMetrics = Object.values(scanSensors).filter((sensor) => sensor.supported).length;
+    const scanReport = computeDiagnosticReport({
+      applianceId: activeAppliance.id,
+      applianceName: activeAppliance.name,
+      applianceCategory: activeAppliance.category,
+      transportUsed: transportType,
+      protocol,
+      sensors: scanSensors,
+      activeFaults,
+      checklist,
+      acoustic,
+    });
     const details = [
-      `Bus locked: ${protocol} (${activeAppliance.name})`,
-      `Probed 17 metrics (V=${sensors.V_AC?.value ?? "--"}V, Flicker=${sensors.FLICKER?.value ?? 0}%, Batt=${sensors.BATT_PCT?.value ?? "--"}%)`,
-      `Earth leakage: ${sensors.I_LEAK?.value ?? "--"} mA | Core Temp: ${sensors.TEMP_INT?.value ?? "--"} °C`,
-      `Evaluated ${report.faults.length} active fault(s) (${report.faults.filter((f) => f.autoFixAction).length} directly auto-fixable)`,
+      `Connection: ${protocol} (${activeAppliance.name})`,
+      `${supportedMetrics} supported measurement fields are available from this connection.`,
+      `Earth leakage: ${scanSensors.I_LEAK?.supported ? `${scanSensors.I_LEAK.value} mA` : "not measured"} | Temperature: ${scanSensors.TEMP_INT?.supported ? `${scanSensors.TEMP_INT.value} C` : "not measured"}`,
+      `${scanReport.faults.length} fault(s) are present from measurements or manual entry.`,
       acoustic
         ? `Acoustic floor: ${acoustic.rmsDb} dB @ ${acoustic.peakHz} Hz (${acoustic.verdict})`
-        : "Acoustic baseline evaluated",
-      "Scored 8 subsystems and generated direct auto-fix & INR repair plan",
+        : "No microphone acoustic measurement was taken.",
+      transportType === "simulator"
+        ? "Simulation data only. It is not a measurement of a physical device."
+        : "Report uses only received readings. Unsupported fields remain unassessed.",
     ];
 
     for (let i = 0; i < INITIAL_STAGES.length; i++) {
@@ -648,16 +605,6 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         prev.map((s, idx) => (idx === i ? { ...s, status: "active" } : s))
       );
       await new Promise((r) => setTimeout(r, 320));
-
-      if (i === 1) {
-        const frame = generateSimulatedFrame(
-          preset,
-          activeAppliance.category,
-          tickRef.current + 1,
-          metricOverrides
-        );
-        setSensors(frame.sensors);
-      }
 
       setScanStages((prev) =>
         prev.map((s, idx) =>
@@ -668,17 +615,19 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
 
     setRawLog((prev) => [
       ...prev.slice(-24),
-      `Deep Scan complete for ${activeAppliance.name} — Score ${report.overallScore}/100`,
+      `Scan complete for ${activeAppliance.name}: ${scanReport.overallScore === null ? "not assessed" : `${scanReport.overallScore}/100`} (${transportType})`,
     ]);
     setIsScanning(false);
   }, [
     isScanning,
+    connectionStatus,
+    transportType,
     activePresetId,
     protocol,
     activeAppliance,
     sensors,
-    report.faults,
-    report.overallScore,
+    activeFaults,
+    checklist,
     acoustic,
     metricOverrides,
   ]);
@@ -818,8 +767,6 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         report,
         isScanning,
         scanStages,
-        isFixing,
-        fixHistory,
         isMicChecking,
         micError,
         liveSeries,
@@ -834,8 +781,6 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         connectSerial,
         useSimulator,
         runFullScan,
-        applyDirectFix,
-        applyAllAutoFixes,
         addManualFault,
         removeFault,
         clearAllFaults,

@@ -4,12 +4,9 @@ import React, { useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
-  Loader2,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Trash2,
-  Wand2,
   Wrench,
 } from "lucide-react";
 import { useScan2Fix } from "@/context/Scan2FixContext";
@@ -19,46 +16,27 @@ export default function RepairsPage() {
   const {
     activeAppliance,
     report,
-    isFixing,
-    fixHistory,
-    applyDirectFix,
-    applyAllAutoFixes,
     clearAllFaults,
   } = useScan2Fix();
   const [confirmClear, setConfirmClear] = useState(false);
 
   const totalMin = report.repairs.reduce((s, r) => s + r.estimatedCostInr[0], 0);
   const totalMax = report.repairs.reduce((s, r) => s + r.estimatedCostInr[1], 0);
-  const autoFixableCount = report.repairs.filter((r) => Boolean(r.autoFixAction)).length;
+  const hasAssessment = report.overallScore !== null;
 
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-50">
-            Fix & Repair Optimizer — {activeAppliance.name}
+            Fix & Repair Optimizer - {activeAppliance.name}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Apply direct software/BLE/driver fixes instantly, or follow step-by-step DIY & Indian service cost estimates (INR) for hardware repairs.
+            Review evidence-based repair steps and indicative cost ranges. Device commands are not sent without a verified hardware protocol.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {autoFixableCount > 0 && (
-            <button
-              type="button"
-              disabled={isFixing}
-              onClick={() => void applyAllAutoFixes()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
-            >
-              {isFixing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              Auto-Fix All ({autoFixableCount})
-            </button>
-          )}
           {report.repairs.length > 0 && (
             <div className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs font-mono text-amber-300">
               Est. Total: {formatInrRange([totalMin, totalMax])}
@@ -77,30 +55,23 @@ export default function RepairsPage() {
         </div>
       </div>
 
-      {fixHistory.length > 0 && (
-        <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 space-y-1.5">
-          <div className="text-xs font-semibold text-emerald-200 flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            Recently Applied Direct Fixes
-          </div>
-          {fixHistory.slice(0, 3).map((fx, i) => (
-            <div key={i} className="text-xs text-emerald-100/90">
-              <span className="font-mono font-bold mr-2">{fx.faultCode}</span>
-              {fx.summary}
-            </div>
-          ))}
-        </div>
-      )}
-
       {report.repairs.length === 0 ? (
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-6 flex items-center gap-4 text-sm text-emerald-200">
-          <ShieldCheck className="w-8 h-8 text-emerald-400 shrink-0" />
+        <div className={`rounded-2xl border p-6 flex items-center gap-4 text-sm ${
+          hasAssessment
+            ? "border-slate-700 bg-slate-900/70 text-slate-200"
+            : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+        }`}>
+          {hasAssessment
+            ? <ShieldCheck className="w-8 h-8 text-emerald-400 shrink-0" />
+            : <ShieldAlert className="w-8 h-8 text-amber-400 shrink-0" />}
           <div>
-            <div className="font-semibold text-emerald-100">
-              Zero Pending Repairs
+            <div className="font-semibold">
+              {hasAssessment ? "No repair items found in available data" : "Assessment needed"}
             </div>
-            <p className="text-xs text-emerald-200/80 mt-0.5">
-              All probed electrical, smart-light, Bluetooth, and safety monitors for {activeAppliance.name} look healthy.
+            <p className="text-xs mt-0.5">
+              {!hasAssessment
+                ? `No verified measurements are available for ${activeAppliance.name}. Connect a device or record a physical inspection.`
+                : `No repair items were derived from the measurements and checks currently available for ${activeAppliance.name}.`}
             </p>
           </div>
         </div>
@@ -130,21 +101,6 @@ export default function RepairsPage() {
                     >
                       {item.severity}
                     </span>
-                    {item.autoFixAction ? (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-emerald-500/20 text-emerald-300 border-emerald-500/40">
-                        Direct Auto-Fix Available
-                      </span>
-                    ) : (
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                          item.diyPossible
-                            ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
-                            : "bg-slate-800 text-slate-300 border-slate-700"
-                        }`}
-                      >
-                        {item.diyPossible ? "DIY Check Possible" : "Certified Technician"}
-                      </span>
-                    )}
                   </div>
                   <span className="font-mono font-semibold text-sm text-amber-300">
                     {formatInrRange(item.estimatedCostInr)}
@@ -157,23 +113,6 @@ export default function RepairsPage() {
                     {item.title}
                   </h2>
 
-                  {item.autoFixAction && (
-                    <button
-                      type="button"
-                      disabled={isFixing}
-                      onClick={() =>
-                        void applyDirectFix(
-                          item.autoFixAction!,
-                          item.code,
-                          item.autoFixLabel || item.title
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs shrink-0"
-                    >
-                      <Wand2 className="w-3.5 h-3.5" />
-                      {item.autoFixLabel || "Apply Direct Fix"}
-                    </button>
-                  )}
                 </div>
 
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">

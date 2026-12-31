@@ -4,3 +4,9 @@ out/
 .DS_Store
 *.log
 .wrangler/
+.open-next/
+worker-configuration.d.ts
+.dev.vars
+.env
+.env.*
+!.env.example
