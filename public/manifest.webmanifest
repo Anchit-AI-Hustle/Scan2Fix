@@ -1,0 +1,17 @@
+{
+  "name": "Scan2Fix - Universal Electrical & Vehicle Diagnostics",
+  "short_name": "Scan2Fix",
+  "description": "Universal local-first electrical appliance and vehicle diagnostic scanner, live telemetry studio, and repair optimizer.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
