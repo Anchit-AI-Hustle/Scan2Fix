@@ -5,6 +5,7 @@ import {
   AgentResponseSchema,
 } from "@/lib/agent/types";
 import { enforceAgentRateLimit, getAgentEnvironment } from "@/lib/agent/runtime";
+import { runAgentEngine } from "@/lib/agent/engine";
 import { fallbackPrompts } from "@/lib/agent/prompts";
 import { z } from "zod";
 
@@ -50,10 +51,7 @@ export async function POST(request: NextRequest) {
   const environment = getAgentEnvironment();
   const apiKey = environment.GEMINI_API_KEY;
   if (!apiKey) {
-    return NextResponse.json(
-      { error: "AGENT_UNAVAILABLE", message: "AI chat is not configured. Add GEMINI_API_KEY to the runtime environment." },
-      { status: 503 }
-    );
+    return NextResponse.json(runAgentEngine(parsed.data));
   }
 
   const assessment = parsed.data.assessment;
