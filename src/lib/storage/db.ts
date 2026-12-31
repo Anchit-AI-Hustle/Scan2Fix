@@ -37,63 +37,39 @@ function getDb() {
 }
 
 export async function loadAppliances(): Promise<ApplianceProfile[]> {
-  try {
-    const db = await getDb();
-    if (!db) return [];
-    const list = await db.getAll("appliances");
-    return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  } catch {
-    return [];
-  }
+  const db = await getDb();
+  if (!db) return [];
+  const list = await db.getAll("appliances");
+  return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function saveAppliance(profile: ApplianceProfile): Promise<void> {
-  try {
-    const db = await getDb();
-    if (!db) return;
-    await db.put("appliances", profile);
-  } catch {
-    // Ignore storage errors in restricted environments
-  }
+  const db = await getDb();
+  if (!db) throw new Error("IndexedDB is unavailable in this browser.");
+  await db.put("appliances", profile);
 }
 
 export async function deleteAppliance(id: string): Promise<void> {
-  try {
-    const db = await getDb();
-    if (!db) return;
-    await db.delete("appliances", id);
-  } catch {
-    // Ignore
-  }
+  const db = await getDb();
+  if (!db) throw new Error("IndexedDB is unavailable in this browser.");
+  await db.delete("appliances", id);
 }
 
 export async function loadSnapshots(): Promise<ScanSnapshot[]> {
-  try {
-    const db = await getDb();
-    if (!db) return [];
-    const list = await db.getAll("snapshots");
-    return list.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-  } catch {
-    return [];
-  }
+  const db = await getDb();
+  if (!db) return [];
+  const list = await db.getAll("snapshots");
+  return list.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
 export async function saveSnapshot(snapshot: ScanSnapshot): Promise<void> {
-  try {
-    const db = await getDb();
-    if (!db) return;
-    await db.put("snapshots", snapshot);
-  } catch {
-    // Ignore
-  }
+  const db = await getDb();
+  if (!db) throw new Error("IndexedDB is unavailable in this browser.");
+  await db.put("snapshots", snapshot);
 }
 
 export async function deleteSnapshot(id: string): Promise<void> {
-  try {
-    const db = await getDb();
-    if (!db) return;
-    await db.delete("snapshots", id);
-  } catch {
-    // Ignore
-  }
+  const db = await getDb();
+  if (!db) throw new Error("IndexedDB is unavailable in this browser.");
+  await db.delete("snapshots", id);
 }

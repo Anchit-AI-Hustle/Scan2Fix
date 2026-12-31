@@ -346,24 +346,33 @@ export async function executeDirectFixCommand(params: {
   let liveNote = "";
 
   if (isLiveBle && activeBleDevice?.gatt) {
-    try {
-      if (actionId === "bt_gatt_refresh") {
+    if (actionId === "bt_gatt_refresh") {
+      try {
         activeBleDevice.gatt.disconnect();
         await new Promise((r) => setTimeout(r, 250));
         await activeBleDevice.gatt.connect();
         liveNote = " [Executed live BLE GATT reconnect]";
-      } else if (activeWritableChar) {
-        if (activeWritableChar.writeValueWithoutResponse) {
-          await activeWritableChar.writeValueWithoutResponse(spec.frame);
-        } else if (activeWritableChar.writeValue) {
-          await activeWritableChar.writeValue(spec.frame);
-        }
-        liveNote = ` [Written live to BLE char ${activeWritableChar.uuid.slice(0, 8)}]`;
-      } else {
-        liveNote = " [Device is read-only GATT; applied session-level fix & verified]";
+      } catch (err) {
+        return {
+          actionId,
+          faultCode,
+          label,
+          ok: false,
+          summary: "Live BLE reconnect failed; no fix was verified.",
+          commandSent: spec.text,
+          timestamp: new Date().toISOString(),
+        };
       }
-    } catch {
-      liveNote = " [BLE write rejected by device firmware; applied session-level recovery]";
+    } else {
+      return {
+        actionId,
+        faultCode,
+        label,
+        ok: false,
+        summary: "This fault requires a device-specific protocol. Live speculative GATT writes are blocked and no fix was claimed.",
+        commandSent: spec.text,
+        timestamp: new Date().toISOString(),
+      };
     }
   }
 

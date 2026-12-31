@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   Bluetooth,
   CheckCircle2,
@@ -24,23 +24,14 @@ export default function SetupPage() {
   } = useScan2Fix();
 
   const [cmdInput, setCmdInput] = useState("");
-  const [caps, setCaps] = useState({
-    ble: false,
-    serial: false,
-    mic: false,
-    idb: false,
-  });
-
-  useEffect(() => {
-    setCaps({
-      ble: typeof navigator !== "undefined" && "bluetooth" in navigator,
-      serial: typeof navigator !== "undefined" && "serial" in navigator,
-      mic:
-        typeof navigator !== "undefined" &&
-        Boolean(navigator.mediaDevices?.getUserMedia),
-      idb: typeof window !== "undefined" && "indexedDB" in window,
-    });
-  }, []);
+  const [caps] = useState(() => ({
+    ble: typeof navigator !== "undefined" && "bluetooth" in navigator,
+    serial: typeof navigator !== "undefined" && "serial" in navigator,
+    mic:
+      typeof navigator !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getUserMedia),
+    idb: typeof window !== "undefined" && "indexedDB" in window,
+  }));
 
   const handleSendCmd = (e: React.FormEvent) => {
     e.preventDefault();

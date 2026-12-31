@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import {
   Bluetooth,
+  Camera,
   CheckCircle2,
   Download,
   Loader2,
@@ -54,6 +56,8 @@ export default function UniversalScannerPage() {
 
   const [manualCodeInput, setManualCodeInput] = useState("");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   const completedStages = scanStages.filter((s) => s.status === "done").length;
   const progressPct = Math.round((completedStages / scanStages.length) * 100);
@@ -90,6 +94,42 @@ export default function UniversalScannerPage() {
       .slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDevicePhoto = (file?: File) => {
+    if (!file) return;
+    setPhotoError(null);
+    if (file.size > 12_000_000) {
+      setPhotoError("Photo exceeds 12 MB. Choose a smaller JPEG, PNG, or WebP image.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => setPhotoError("Could not read the selected device photo.");
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        setPhotoError("Could not prepare the device photo.");
+        return;
+      }
+      const image = new Image();
+      image.onerror = () => setPhotoError("The selected file is not a supported image.");
+      image.onload = () => {
+        const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext("2d");
+        if (!context) {
+          setPhotoError("Could not prepare the device photo.");
+          return;
+        }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL("image/jpeg", 0.82);
+        setPhotoPreview(compressed);
+        sessionStorage.setItem("scan2fix-device-photo", compressed.split(",")[1]);
+      };
+      image.src = reader.result;
+    };
+    reader.readAsDataURL(file);
   };
 
   return (
@@ -173,8 +213,39 @@ export default function UniversalScannerPage() {
             <Printer className="w-3.5 h-3.5" />
             PDF
           </button>
+          <label className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium border border-slate-800 cursor-pointer">
+            <Camera className="w-3.5 h-3.5" />
+            Device Photo
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+              capture="environment"
+              className="hidden"
+              onChange={(event) => handleDevicePhoto(event.target.files?.[0])}
+            />
+          </label>
         </div>
       </div>
+
+      {(photoPreview || photoError) && (
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 flex flex-wrap items-center justify-between gap-4">
+          {photoPreview ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={photoPreview} alt="Uploaded device" className="h-20 w-32 object-cover rounded-xl border border-slate-700" />
+              <div className="flex-1 min-w-48">
+                <div className="text-xs font-semibold text-slate-100">Device photo prepared</div>
+                <div className="text-[11px] text-slate-400 mt-1">JPEG resized locally. Open Agent Mode to ask about it.</div>
+              </div>
+              <Link href="/agent" className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">
+                Open Agent
+              </Link>
+            </>
+          ) : (
+            <div className="text-xs text-rose-300">{photoError}</div>
+          )}
+        </section>
+      )}
 
       {/* Connected Real BLE Device GATT Profile Card */}
       {bleProfile && (

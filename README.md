@@ -29,12 +29,24 @@ npm run dev
 ```
 Open `http://localhost:3000` (or `/scan/`).
 
-## Zero-Cost Deployment to Cloudflare Pages (`scan2fix.anchit-tandon.com`)
-1. Build static output (`out/`):
-   ```bash
-   npm run build
-   ```
-2. In **Cloudflare Dashboard -> Workers & Pages -> Create -> Pages -> Connect to Git**, select `Anchit-AI-Hustle/Scan2Fix`.
-   - **Build command:** `npm run build`
-   - **Build output directory:** `out`
-3. Attach custom domain `scan2fix.anchit-tandon.com` under **Custom domains** (automatic HTTPS required for Web Bluetooth, Web Serial, and Microphone APIs).
+## Assessment Agent
+
+Open `/agent/` for Chat, Talk, and Call modes. The agent binds the active appliance,
+assessment score, faults, repair plan, and safety warnings into every request.
+
+Chat works with a deterministic safety-first fallback even when no provider key is set.
+For provider-backed responses, copy `.env.example` to `.env.local` and set:
+
+- `GEMINI_API_KEY` for grounded structured chat and follow-up photo vision
+- `OPENAI_API_KEY` for Whisper STT and backend TTS
+- Optional model overrides from `.env.example`
+
+Talk mode uses browser SpeechRecognition where available, with the backend Whisper
+fallback. Call mode uses MediaRecorder with silence-bounded turn capture, VAD-style
+turn splitting, and barge-in playback control.
+
+## Deployment (`scan2fix.anchit-tandon.com`)
+
+Agent API routes require a Next.js Node runtime. Deploy with `npm run build` and
+`npm run start` on a Node hosting provider or a platform that supports Next.js server
+routes. Automatic HTTPS is required for Web Bluetooth, Web Serial, and microphone APIs.

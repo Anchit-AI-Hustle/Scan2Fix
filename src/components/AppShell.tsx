@@ -13,6 +13,7 @@ import {
   Settings2,
   Wrench,
   Zap,
+  MessageCircle,
 } from "lucide-react";
 import { useScan2Fix } from "@/context/Scan2FixContext";
 import { SIMULATOR_PRESETS } from "@/lib/diagnostics/catalog";
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { href: "/live", label: "Live", fullLabel: "Power Telemetry", icon: Activity },
   { href: "/vault", label: "Vault", fullLabel: "Appliance Vault", icon: Archive },
   { href: "/setup", label: "Setup", fullLabel: "Probes & Terminal", icon: Settings2 },
+  { href: "/agent", label: "Agent", fullLabel: "Assessment Agent", icon: MessageCircle },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -211,7 +213,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Bottom Tab Bar */}
       <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-950/95 backdrop-blur-md">
-        <div className="grid grid-cols-7 gap-0.5 px-1 py-1.5">
+        <div className="grid grid-cols-8 gap-0.5 px-1 py-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.href);
