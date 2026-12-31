@@ -24,8 +24,10 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
       - name: Install Android SDK platform
-        run: sdkmanager --channel=3 'platforms;android-37.0' 'build-tools;37.0.0'
+        run: sdkmanager --channel=3 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
       - run: npm ci
       - run: npx cap sync android
       - name: Build debug APK
