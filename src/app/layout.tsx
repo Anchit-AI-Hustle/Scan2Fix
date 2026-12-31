@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Scan2FixProvider } from "@/context/Scan2FixContext";
 import { AppShell } from "@/components/AppShell";
+import { AgentProvider } from "@/context/AgentContext";
 
 export const metadata: Metadata = {
   title: "Scan2Fix - Universal Electrical Appliance & Vehicle Diagnostics",
@@ -25,7 +26,9 @@ export default function RootLayout({
     <html lang="en" className="dark">
       <body className="min-h-screen bg-slate-950 text-slate-100 font-sans">
         <Scan2FixProvider>
-          <AppShell>{children}</AppShell>
+          <AgentProvider>
+            <AppShell>{children}</AppShell>
+          </AgentProvider>
         </Scan2FixProvider>
       </body>
     </html>

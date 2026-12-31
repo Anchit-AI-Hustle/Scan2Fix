@@ -193,7 +193,7 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
     getDefaultChecklist(initialPreset.category)
   );
   const [acoustic, setAcoustic] = useState<AcousticSample | null>({
-    timestamp: Date.now(),
+    timestamp: 0,
     peakHz: initialPreset.acousticPeakHz,
     rmsDb: initialPreset.acousticRmsDb,
     anomalyScore: initialPreset.acousticVerdict === "normal" ? 12 : 64,
@@ -423,21 +423,40 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
 
       // Auto-select smart_bt or lighting profile based on device name
       const lower = res.bleProfile.name.toLowerCase();
+      const identity = [
+        res.bleProfile.manufacturer,
+        res.bleProfile.model,
+        res.bleProfile.name,
+      ].filter(Boolean).join(" ").toLowerCase();
       const inferredCat: ApplianceCategory =
-        lower.includes("bulb") ||
-        lower.includes("light") ||
-        lower.includes("led") ||
-        lower.includes("wiz") ||
-        lower.includes("hue") ||
-        lower.includes("lamp")
+        identity.includes("bulb") ||
+        identity.includes("light") ||
+        identity.includes("led") ||
+        identity.includes("wiz") ||
+        identity.includes("hue") ||
+        identity.includes("lamp")
           ? "lighting"
-          : lower.includes("obd") || lower.includes("vgate") || lower.includes("elm")
+          : identity.includes("obd") || identity.includes("vgate") || identity.includes("elm")
           ? "car"
           : "smart_bt";
+      const deviceLabel =
+        identity.includes("bulb") || identity.includes("light")
+          ? "Smart Light"
+          : identity.includes("obd") || identity.includes("elm")
+          ? "Vehicle OBD-II Probe"
+          : res.bleProfile.name.toLowerCase().startsWith("unnamed")
+          ? "Bluetooth Smart Device"
+          : res.bleProfile.name;
+      const purpose =
+        inferredCat === "lighting"
+          ? "LED flicker, PWM driver, thermal, and BLE link inspection"
+          : inferredCat === "car"
+          ? "OBD-II fault, 12V bus, and vehicle telemetry inspection"
+          : "Bluetooth link, battery, control, and telemetry inspection";
 
       setActiveAppliance({
         id: `ble-${res.bleProfile.id}`,
-        name: res.bleProfile.name,
+        name: deviceLabel,
         category: inferredCat,
         brand: res.bleProfile.manufacturer || "Bluetooth Device",
         model: res.bleProfile.model || res.bleProfile.services[0] || "BLE GATT",
@@ -447,7 +466,10 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         ratedCurrentA: 1.0,
         ageYears: 1,
         location: "Paired via Bluetooth",
-        notes: res.bleProfile.firmware ? `Firmware ${res.bleProfile.firmware}` : "",
+        notes: [
+          purpose,
+          res.bleProfile.firmware ? `Firmware ${res.bleProfile.firmware}` : "",
+        ].filter(Boolean).join(" | "),
         createdAt: new Date().toISOString(),
       });
       setChecklist(getDefaultChecklist(inferredCat));
@@ -507,6 +529,15 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         label,
         isLiveBle: transportType === "ble",
       });
+      if (!res.ok) {
+        setFixHistory((prev) => [res, ...prev.slice(0, 14)]);
+        setRawLog((prev) => [
+          ...prev.slice(-24),
+          `AUTO-FIX [${faultCode}] FAILED: ${res.summary}`,
+        ]);
+        setIsFixing(false);
+        return res;
+      }
 
       // Apply verified electrical / wireless metric improvements after fix
       const nextOverrides: Partial<Record<string, number>> = {};
