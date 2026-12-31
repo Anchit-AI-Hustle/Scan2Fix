@@ -37,7 +37,8 @@ possible.
 
 ## Local development
 
-Requirements: Node.js 22 and npm.
+Requirements: Node.js 24 and npm 10.9.9. CI pins these versions to keep native
+tooling and lockfile installs consistent.
 
 ```bash
 npm ci
@@ -71,8 +72,10 @@ npm run cf:deploy
 
 Configure `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for deployment.
 The token needs permission to deploy Workers and manage the configured route in
-the `anchit-tandon.com` zone. The checked-in GitHub deployment workflow expects
-these as repository secrets.
+the `anchit-tandon.com` zone. The GitHub workflow runs lint, typecheck, tests,
+production and Cloudflare builds before deployment, then checks that
+`https://scan2fix.anchit-tandon.com/get` responds successfully. Configure both
+values as repository or organization secrets before deploying.
 
 Set provider secrets in the Worker environment, for example with
 `npx wrangler secret put GEMINI_API_KEY` and
