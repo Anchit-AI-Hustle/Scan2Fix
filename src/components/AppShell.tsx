@@ -14,6 +14,7 @@ import {
   Wrench,
   Zap,
   MessageCircle,
+  Smartphone,
 } from "lucide-react";
 import { useScan2Fix } from "@/context/Scan2FixContext";
 import { SIMULATOR_PRESETS } from "@/lib/diagnostics/catalog";
@@ -28,6 +29,7 @@ const NAV_ITEMS = [
   { href: "/vault", label: "Vault", fullLabel: "Appliance Vault", icon: Archive },
   { href: "/setup", label: "Setup", fullLabel: "Probes & Terminal", icon: Settings2 },
   { href: "/agent", label: "Agent", fullLabel: "Assessment Agent", icon: MessageCircle },
+  { href: "/get", label: "Get", fullLabel: "Get the App", icon: Smartphone },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -44,7 +46,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+      navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
+        console.error("Could not register the Scan2Fix offline worker.", error);
+      });
     }
   }, []);
 
@@ -128,14 +132,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             htmlFor="sidebar-preset"
             className="block text-[11px] uppercase tracking-wider text-emerald-400 font-semibold"
           >
-            Active Device / Preset
+            Demo simulator preset
           </label>
           <select
             id="sidebar-preset"
-            value={activePresetId}
-            onChange={(e) => selectPreset(e.target.value)}
+            value={transportType === "simulator" ? activePresetId : ""}
+            onChange={(e) => {
+              if (e.target.value) selectPreset(e.target.value);
+            }}
             className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
           >
+            <option value="">Select a demo profile</option>
             {SIMULATOR_PRESETS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -213,7 +220,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Bottom Tab Bar */}
       <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-950/95 backdrop-blur-md">
-        <div className="grid grid-cols-8 gap-0.5 px-1 py-1.5">
+        <div className="grid grid-cols-9 gap-0.5 px-1 py-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.href);

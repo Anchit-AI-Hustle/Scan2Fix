@@ -238,7 +238,7 @@ export default function ApplianceVaultPage() {
 
                 <div className="flex items-center gap-3">
                   <span className="font-mono font-bold text-emerald-300">
-                    {snap.overallScore}/100 ({snap.grade})
+                    {snap.overallScore === null ? "Not assessed" : `${snap.overallScore}/100 (${snap.grade})`}
                   </span>
                   <button
                     type="button"

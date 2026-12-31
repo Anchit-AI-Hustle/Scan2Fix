@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { enforceAgentRateLimit, getAgentEnvironment } from "@/lib/agent/runtime";
 
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
+  if (!(await enforceAgentRateLimit(request, "tts"))) {
+    return NextResponse.json(
+      { error: "RATE_LIMITED", message: "Too many speech requests. Wait one minute and try again." },
+      { status: 429, headers: { "retry-after": "60" } }
+    );
+  }
   let json: { text?: unknown };
   try {
     json = await request.json();
@@ -13,7 +20,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "Text must be 1 to 8000 characters." }, { status: 422 });
   }
 
-  const apiKey = process.env.OPENAI_API_KEY;
+  const environment = getAgentEnvironment();
+  const apiKey = environment.OPENAI_API_KEY;
   if (!apiKey) {
     return NextResponse.json({ error: "TTS_UNAVAILABLE", message: "No backend TTS key is configured." }, { status: 503 });
   }
@@ -28,8 +36,8 @@ export async function POST(request: NextRequest) {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: process.env.OPENAI_TTS_MODEL || "tts-1",
-        voice: process.env.OPENAI_TTS_VOICE || "alloy",
+        model: environment.OPENAI_TTS_MODEL || "tts-1",
+        voice: environment.OPENAI_TTS_VOICE || "alloy",
         input: json.text,
         response_format: "mp3",
       }),

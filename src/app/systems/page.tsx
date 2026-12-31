@@ -29,12 +29,16 @@ export default function SubsystemsPage() {
               ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
               : sub.status === "attention"
               ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+              : sub.status === "unassessed"
+              ? "bg-slate-800 text-slate-400 border-slate-700"
               : "bg-rose-500/15 text-rose-300 border-rose-500/30";
           const bar =
             sub.status === "optimal"
               ? "bg-emerald-500"
               : sub.status === "attention"
               ? "bg-amber-500"
+              : sub.status === "unassessed"
+              ? "bg-slate-700"
               : "bg-rose-500";
 
           return (
@@ -46,7 +50,7 @@ export default function SubsystemsPage() {
                 <h2 className="text-sm font-semibold text-slate-100">{sub.name}</h2>
                 <div className="flex items-center gap-2">
                   <span className="font-mono tabular-nums text-sm font-bold text-slate-50">
-                    {sub.score}/100
+                    {sub.score === null ? "Not assessed" : `${sub.score}/100`}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase border ${badge}`}
@@ -57,12 +61,14 @@ export default function SubsystemsPage() {
               </div>
 
               <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
-                <div className={`h-full ${bar}`} style={{ width: `${sub.score}%` }} />
+                <div className={`h-full ${bar}`} style={{ width: `${sub.score ?? 0}%` }} />
               </div>
 
-              {sub.deductions.length === 0 ? (
+              {sub.status === "unassessed" ? (
+                <p className="text-xs text-slate-400">{sub.summary}</p>
+              ) : sub.deductions.length === 0 ? (
                 <p className="text-xs text-slate-400">
-                  All probed parameters and checks in this subsystem are healthy.
+                  Available measurements and completed checks are within configured ranges.
                 </p>
               ) : (
                 <ul className="space-y-1 text-xs text-amber-200/90 list-disc list-inside">

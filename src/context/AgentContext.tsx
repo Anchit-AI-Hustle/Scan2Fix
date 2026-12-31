@@ -13,6 +13,9 @@ import { useScan2Fix } from "./Scan2FixContext";
 import { assessmentContextFromReport } from "@/lib/agent/engine";
 import { fallbackPrompts } from "@/lib/agent/prompts";
 import { AgentAssessmentContext, AgentResponse } from "@/lib/agent/types";
+import { z } from "zod";
+
+const AgentErrorResponseSchema = z.object({ message: z.string().optional() });
 
 export type AgentMode = "chat" | "talk" | "call";
 export type AgentCallState =
@@ -33,6 +36,18 @@ export interface AgentTurn {
   imageUrl?: string;
 }
 
+function isAgentTurn(value: unknown): value is AgentTurn {
+  if (!value || typeof value !== "object") return false;
+  const turn = value as Partial<AgentTurn>;
+  return (
+    typeof turn.id === "string" &&
+    (turn.role === "user" || turn.role === "assistant") &&
+    typeof turn.content === "string" &&
+    typeof turn.createdAt === "string" &&
+    (turn.mode === "chat" || turn.mode === "talk" || turn.mode === "call")
+  );
+}
+
 interface AgentContextValue {
   mode: AgentMode;
   setMode: (mode: AgentMode) => void;
@@ -46,7 +61,12 @@ interface AgentContextValue {
   setCallSeconds: React.Dispatch<React.SetStateAction<number>>;
   muted: boolean;
   setMuted: (muted: boolean) => void;
-  sendMessage: (message: string, mode?: AgentMode, imageBase64?: string) => Promise<AgentResponse>;
+  sendMessage: (
+    message: string,
+    mode?: AgentMode,
+    imageBase64?: string,
+    speakResponse?: boolean
+  ) => Promise<AgentResponse>;
   clearThread: () => void;
   endCall: (summary?: string) => void;
   speak: (text: string) => Promise<void>;
@@ -55,21 +75,15 @@ interface AgentContextValue {
 }
 
 const AgentContext = createContext<AgentContextValue | null>(null);
-const THREAD_KEY = "scan2fix-agent-thread-v1";
+const THREAD_KEY = "scan2fix-agent-threads-v2";
+const LEGACY_THREAD_KEY = "scan2fix-agent-thread-v1";
 
 export function AgentProvider({ children }: { children: React.ReactNode }) {
   const { activeAppliance, report } = useScan2Fix();
+  const threadKey = `${THREAD_KEY}:${activeAppliance.id}`;
   const [mode, setMode] = useState<AgentMode>("chat");
-  const [turns, setTurns] = useState<AgentTurn[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const saved = window.localStorage.getItem(THREAD_KEY);
-      return saved ? JSON.parse(saved).slice(-80) : [];
-    } catch {
-      console.error("Could not restore the previous agent thread.");
-      return [];
-    }
-  });
+  const [turns, setTurns] = useState<AgentTurn[]>([]);
+  const [loadedThreadKey, setLoadedThreadKey] = useState<string | null>(null);
   const [isThinking, setIsThinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [callState, setCallState] = useState<AgentCallState>("Idle");
@@ -77,30 +91,69 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   const [muted, setMuted] = useState(false);
   const [dynamicPrompts, setDynamicPrompts] = useState<string[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const requestInFlightRef = useRef(false);
 
   const assessment = useMemo(
-    () => assessmentContextFromReport({
-      applianceName: activeAppliance.name,
-      applianceCategory: activeAppliance.category,
-      overallScore: report.overallScore,
-      verdict: report.verdict,
-      faults: report.faults,
-      repairs: report.repairs,
-    }),
-    [activeAppliance.name, activeAppliance.category, report]
+    () => {
+      if (report.overallScore === null) return null;
+      return assessmentContextFromReport({
+        applianceName: activeAppliance.name,
+        applianceCategory: activeAppliance.category,
+        brand: activeAppliance.brand,
+        model: activeAppliance.model,
+        overallScore: report.overallScore,
+        verdict: report.verdict,
+        faults: report.faults,
+        repairs: report.repairs,
+      });
+    },
+    [activeAppliance.name, activeAppliance.category, activeAppliance.brand, activeAppliance.model, report]
   );
 
   useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const saved = window.localStorage.getItem(threadKey);
+        const legacy = saved ? null : window.localStorage.getItem(LEGACY_THREAD_KEY);
+        const serialized = saved ?? legacy;
+        const restored = serialized ? JSON.parse(serialized) : [];
+        if (!Array.isArray(restored) || !restored.every(isAgentTurn)) {
+          throw new Error("Saved agent history has an invalid format.");
+        }
+        setTurns(restored.slice(-80));
+        if (legacy && restored.length > 0) {
+          window.localStorage.setItem(threadKey, JSON.stringify(restored.slice(-80)));
+          window.localStorage.removeItem(LEGACY_THREAD_KEY);
+        }
+        setLoadedThreadKey(threadKey);
+      } catch {
+        setTurns([]);
+        setError("Could not restore saved agent history for this device.");
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [threadKey]);
+
+  useEffect(() => {
+    if (loadedThreadKey !== threadKey) return;
     try {
-      window.localStorage.setItem(THREAD_KEY, JSON.stringify(turns.slice(-80)));
+      window.localStorage.setItem(threadKey, JSON.stringify(turns.slice(-80)));
     } catch {
-      console.error("Could not save agent conversation history.");
+      queueMicrotask(() =>
+        setError("Could not save agent conversation history on this device.")
+      );
     }
-  }, [turns]);
+  }, [loadedThreadKey, threadKey, turns]);
 
   useEffect(() => {
     return () => {
       audioRef.current?.pause();
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
       window.speechSynthesis?.cancel();
     };
   }, []);
@@ -108,6 +161,8 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   const stopSpeaking = useCallback(() => {
     audioRef.current?.pause();
     audioRef.current = null;
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    audioUrlRef.current = null;
     window.speechSynthesis?.cancel();
   }, []);
 
@@ -123,11 +178,22 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       if (response.ok) {
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
+        audioUrlRef.current = url;
         const audio = new Audio(url);
         audioRef.current = audio;
-        audio.onended = () => URL.revokeObjectURL(url);
-        await audio.play();
-        return;
+        const releaseAudio = () => {
+          URL.revokeObjectURL(url);
+          if (audioUrlRef.current === url) audioUrlRef.current = null;
+          if (audioRef.current === audio) audioRef.current = null;
+        };
+        audio.onended = releaseAudio;
+        audio.onerror = releaseAudio;
+        try {
+          await audio.play();
+          return;
+        } catch {
+          releaseAudio();
+        }
       }
     } catch {
       // Browser speech synthesis is the fallback below.
@@ -148,10 +214,13 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   const sendMessage = useCallback(async (
     message: string,
     messageMode: AgentMode = mode,
-    imageBase64?: string
+    imageBase64?: string,
+    speakResponse = true
   ) => {
     const clean = message.trim();
     if (!clean) throw new Error("Message cannot be empty.");
+    if (requestInFlightRef.current) throw new Error("Wait for the current agent response to finish.");
+    requestInFlightRef.current = true;
     setError(null);
     setIsThinking(true);
     const userTurn: AgentTurn = {
@@ -181,8 +250,12 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         }),
       });
       if (!response.ok) {
-        const payload = await response.json().catch(() => null);
-        throw new Error(payload?.message || `Agent request failed (${response.status}).`);
+        const payload: unknown = await response.json().catch(() => null);
+        const errorResponse = AgentErrorResponseSchema.safeParse(payload);
+        throw new Error(
+          (errorResponse.success && errorResponse.data.message) ||
+            `Agent request failed (${response.status}).`
+        );
       }
       const result = (await response.json()) as AgentResponse;
       setDynamicPrompts(
@@ -198,7 +271,8 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         mode: messageMode,
       };
       setTurns((prev) => [...prev, assistantTurn]);
-      if (messageMode === "talk" || messageMode === "call") {
+      if (speakResponse && (messageMode === "talk" || messageMode === "call")) {
+        if (messageMode === "call") setCallState("Speaking");
         await speak(result.text);
       }
       return result;
@@ -208,6 +282,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       setError(messageText);
       throw caught;
     } finally {
+      requestInFlightRef.current = false;
       setIsThinking(false);
     }
   }, [assessment, mode, speak, turns]);
@@ -221,11 +296,11 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     setTurns([]);
     setError(null);
     try {
-      window.localStorage.removeItem(THREAD_KEY);
+      window.localStorage.removeItem(threadKey);
     } catch {
       setError("Could not clear saved agent history.");
     }
-  }, []);
+  }, [threadKey]);
 
   const endCall = useCallback((summary?: string) => {
     stopSpeaking();

@@ -4,6 +4,8 @@ import { deterministicAgentResponse } from "./prompts";
 export function assessmentContextFromReport(report: {
   applianceName: string;
   applianceCategory: string;
+  brand?: string;
+  model?: string;
   overallScore: number;
   verdict: string;
   faults: Array<{
@@ -26,6 +28,8 @@ export function assessmentContextFromReport(report: {
   return {
     applianceName: report.applianceName,
     category: report.applianceCategory,
+    brand: report.brand,
+    model: report.model,
     overallScore: report.overallScore,
     verdict: report.verdict,
     faults: report.faults.map((fault) => ({

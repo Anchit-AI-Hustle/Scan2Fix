@@ -21,16 +21,6 @@ export type SeverityLevel = "critical" | "high" | "medium" | "low";
 
 export type ChecklistStatus = "unchecked" | "ok" | "issue";
 
-export type DirectFixActionId =
-  | "led_pwm_reset"
-  | "led_thermal_cap"
-  | "led_ble_resync"
-  | "bt_gatt_refresh"
-  | "bt_eco_mode"
-  | "bt_soft_reboot"
-  | "plug_power_cycle"
-  | "obd_clear_dtc";
-
 export interface BleDeviceProfile {
   name: string;
   id: string;
@@ -42,16 +32,6 @@ export interface BleDeviceProfile {
   services: string[];
   writableCharacteristics: number;
   connectedAt: string;
-}
-
-export interface DirectFixResult {
-  actionId: DirectFixActionId;
-  faultCode: string;
-  label: string;
-  ok: boolean;
-  summary: string;
-  commandSent: string;
-  timestamp: string;
 }
 
 export interface ApplianceProfile {
@@ -105,15 +85,13 @@ export interface FaultCode {
   diySteps: string[];
   safetyWarning: string;
   estimatedCostInr: [number, number];
-  autoFixAction?: DirectFixActionId;
-  autoFixLabel?: string;
 }
 
 export interface SubsystemScore {
   id: string;
   name: string;
-  score: number;
-  status: "optimal" | "attention" | "critical";
+  score: number | null;
+  status: "optimal" | "attention" | "critical" | "unassessed";
   summary: string;
   deductions: string[];
 }
@@ -158,9 +136,6 @@ export interface RepairItem {
   subsystemId: string;
   severity: SeverityLevel;
   estimatedCostInr: [number, number];
-  diyPossible: boolean;
-  autoFixAction?: DirectFixActionId;
-  autoFixLabel?: string;
   safetyWarning: string;
   steps: string[];
   priorityScore: number;
@@ -174,8 +149,8 @@ export interface DiagnosticReport {
   applianceCategory: ApplianceCategory;
   transportUsed: TransportType;
   protocol: string;
-  overallScore: number;
-  grade: "A+" | "A" | "B" | "C" | "D" | "F";
+  overallScore: number | null;
+  grade: "A+" | "A" | "B" | "C" | "D" | "F" | "N/A";
   verdict: string;
   sensors: Record<string, SensorReading>;
   faults: FaultCode[];
@@ -196,7 +171,7 @@ export interface ScanSnapshot {
   applianceId: string;
   applianceName: string;
   applianceCategory: ApplianceCategory;
-  overallScore: number;
+  overallScore: number | null;
   grade: DiagnosticReport["grade"];
   faultCount: number;
   report: DiagnosticReport;

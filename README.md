@@ -1,52 +1,95 @@
-# Scan2Fix (`scan2fix.anchit-tandon.com`)
+# Scan2Fix
 
-Universal, zero-cost, local-first diagnostic scanner, live electrical telemetry studio, and repair optimizer for **any electrical appliance or vehicle** — Air Conditioners, Refrigerators, TVs, Washing Machines, Microwaves, Water Heaters/Geysers, Inverters/UPS, Cars/EVs (OBD-II), and custom electrical devices.
+Scan2Fix is a Next.js diagnostic guidance app for household appliances, lighting,
+Bluetooth devices, and vehicles. It combines user-entered symptoms, supported
+hardware data, optional microphone analysis, and a clearly labeled simulator.
+It does not automatically repair devices or infer physical measurements when no
+data source provides them.
 
-Built with Next.js 15 (App Router static export), TypeScript, Tailwind CSS, Recharts, Lucide React, Web Bluetooth, Web Serial, Web Audio API, and IndexedDB.
+## What works today
 
-## Features
-- **Universal Appliance & Vehicle Coverage (9 Categories):** AC, Refrigerator, TV/Display, Washing Machine, Microwave, Water Heater/Geyser, Inverter/UPS, Car/EV (OBD-II), and Custom Electrical Devices.
-- **6-Stage Universal Deep Scanner (`/scan`):** Runs transport handshake, 14-channel electrical & thermal telemetry sweep, earth-leakage safety envelope check, fault/blink/OBD decoder, acoustic hum analysis, and 8-subsystem health rubric.
-- **Multi-Input Diagnostic Engine:**
-  - **Web Bluetooth (BLE 4.0+):** Connects to BLE GATT UART smart power meters, ESP32/PZEM bridges, and BLE OBD-II ELM327 adapters.
-  - **Web Serial (USB):** Connects to wired USB smart energy meters, ESP32/Tasmota bridges, and USB ELM327 adapters.
-  - **Display Error Code & LED Blink Decoder:** Built-in database covering major Indian & global brands (Daikin, Voltas, LG, Samsung, Sony, Bosch, AO Smith, Luminous, Maruti, Hyundai, etc.) with INR repair cost ranges and high-voltage safety warnings.
-  - **Acoustic / Vibration Hum Check:** Built-in Web Audio API microphone analyzer to spot 50/100 Hz transformer hum, coil whine, or mechanical rattle.
-  - **Physics-Coupled Live Simulator:** 8 realistic scenarios across ACs, fridges, TVs, washers, geysers, inverters, and cars.
-- **7 Native Routes:**
-  - `/` — Command Center & Universal Appliance Selector
-  - `/scan` — 6-Stage Universal Deep Scanner, Fault/Blink Decoder & 14-Channel Telemetry Table
-  - `/systems` — 8-Subsystem Health Rubric & 60-Second Guided Safety Checklist
-  - `/repairs` — Prioritized INR Repair Queue, DIY Steps & Guarded Fault Reset
-  - `/live` — Real-Time Power/Voltage/Thermal Waveform Studio & CSV Logger
-  - `/vault` — Local IndexedDB Appliance Vault, Scan History & Printable Summary
-  - `/setup` — Browser Capability Checker, Hardware Probe Guide & Raw Command Terminal
+- Device profiles and repair history are stored locally in IndexedDB.
+- `/scan` can assess a selected simulator preset or JSON-lines telemetry over
+  Web Serial. It also displays supported BLE peripheral metadata separately from
+  the selected diagnostic target.
+- Web Bluetooth currently reads supported battery and device-information
+  characteristics. It does not provide generic appliance telemetry or issue
+  control commands.
+- Web Serial expects one JSON object per line, with numeric supported metric
+  keys such as `V_AC`, `I_RMS`, and `TEMP_INT`. It is not an ELM327/OBD-II
+  implementation.
+- `/systems`, `/repairs`, `/live`, `/vault`, and `/setup` show the current
+  assessment, repair guidance, local history, and available browser capabilities.
+- `/agent` provides Chat, Talk, and Call views backed by the same device-scoped
+  conversation history. Chat requires a configured Gemini API key. Backend
+  transcription and speech require an OpenAI API key; browser speech APIs may
+  be available as a Talk-mode alternative.
+- `/get` explains browser installation and links to the Android and iOS build
+  releases. The Android download is a debug-signed preview. The iOS IPA is
+  unsigned and is not directly installable. On iPhone and iPad, use Safari's
+  Add to Home Screen flow.
 
-## Local Development
+Simulator measurements are generated example data and are labeled as such.
+They must not be interpreted as readings from a connected physical device.
+Repair instructions are guidance, not a substitute for a qualified technician
+when electrical, gas, battery, fire, pressure, or structural hazards are
+possible.
+
+## Local development
+
+Requirements: Node.js 22 and npm.
+
 ```bash
-npm install
+npm ci
+cp .env.example .env.local
 npm run dev
 ```
-Open `http://localhost:3000` (or `/scan/`).
 
-## Assessment Agent
+Open `http://localhost:3000`. To use provider-backed agent features, set
+`GEMINI_API_KEY` for chat and `OPENAI_API_KEY` for backend transcription and
+text-to-speech. Optional model and voice settings are listed in `.env.example`.
+Never put provider secrets in `NEXT_PUBLIC_*` variables.
 
-Open `/agent/` for Chat, Talk, and Call modes. The agent binds the active appliance,
-assessment score, faults, repair plan, and safety warnings into every request.
+Useful checks:
 
-Chat works with a deterministic safety-first fallback even when no provider key is set.
-For provider-backed responses, copy `.env.example` to `.env.local` and set:
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
 
-- `GEMINI_API_KEY` for grounded structured chat and follow-up photo vision
-- `OPENAI_API_KEY` for Whisper STT and backend TTS
-- Optional model overrides from `.env.example`
+## Cloudflare deployment
 
-Talk mode uses browser SpeechRecognition where available, with the backend Whisper
-fallback. Call mode uses MediaRecorder with silence-bounded turn capture, VAD-style
-turn splitting, and barge-in playback control.
+The production target is a Cloudflare Worker built with OpenNext:
 
-## Deployment (`scan2fix.anchit-tandon.com`)
+```bash
+npm run cf:build
+npm run cf:preview
+npm run cf:deploy
+```
 
-Agent API routes require a Next.js Node runtime. Deploy with `npm run build` and
-`npm run start` on a Node hosting provider or a platform that supports Next.js server
-routes. Automatic HTTPS is required for Web Bluetooth, Web Serial, and microphone APIs.
+Configure `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for deployment.
+The token needs permission to deploy Workers and manage the configured route in
+the `anchit-tandon.com` zone. The checked-in GitHub deployment workflow expects
+these as repository secrets.
+
+Set provider secrets in the Worker environment, for example with
+`npx wrangler secret put GEMINI_API_KEY` and
+`npx wrangler secret put OPENAI_API_KEY`. The Worker also accepts optional
+`GEMINI_MODEL`, `OPENAI_STT_MODEL`, `OPENAI_TTS_MODEL`, and `OPENAI_TTS_VOICE`
+environment values. Agent routes rely on the configured Cloudflare rate-limit
+binding; production requests fail explicitly if it is unavailable.
+
+`npm run start` runs the standard Next.js server and is not the production
+Cloudflare deployment path.
+
+## Mobile builds
+
+The Capacitor Android and iOS projects load the deployed HTTPS web app configured
+by `SCAN2FIX_APP_URL`. GitHub Actions creates downloadable artifacts on builds.
+On pushes to `main`, the workflows also update the `android-latest` and
+`ios-latest` releases. Android output is a debug build and is not suitable for
+Play Store distribution. The iOS output has no Apple signing identity or
+provisioning profile; a developer must sign it before installing as a native
+app. The PWA install flow is the user-installable iOS option in this repository.

@@ -61,20 +61,25 @@ export function deterministicAgentResponse(
   message: string
 ): AgentResponse {
   const lower = message.toLowerCase();
-  const isSafetyQuestion =
-    lower.includes("buzz") ||
-    lower.includes("noise") ||
-    lower.includes("smell") ||
-    lower.includes("heat") ||
-    lower.includes("fire") ||
-    lower.includes("spar");
+  const mentionsGas =
+    /\b(gas leak|smell(s|ing)? gas|rotten egg|sulfur|sulphur|propane|natural gas)\b/.test(lower);
+  const mentionsElectrical =
+    /\b(burning smell|smoke|sparking|arcing|crackling|hot switch|overheating|breaker trip|flicker)\b/.test(lower);
+  const mentionsHeatOrFire =
+    /\b(smoke|fire|flame|burning|overheating|hot battery|swollen battery)\b/.test(lower);
 
   let safetyWarning: string | null = null;
   let text: string;
 
-  if (isSafetyQuestion) {
+  if (mentionsGas) {
     safetyWarning =
-      "Safety warning: Stop operation and cut power at the breaker if you smell burning, see smoke or heat damage, notice flickering, or hear crackling or arcing. Do not open or touch mains wiring.";
+      "Safety warning: If you suspect a gas leak, do not operate electrical switches, use flames, or try to locate the leak. Leave the building and contact your local gas emergency service from outside.";
+  } else if (mentionsHeatOrFire) {
+    safetyWarning =
+      "Safety warning: Smoke, fire, or an overheating or swollen battery can cause injury. Move away, do not touch or charge the device, and contact emergency services if there is smoke or fire.";
+  } else if (mentionsElectrical) {
+    safetyWarning =
+      "Safety warning: Stop using the equipment. If it is safe to do so, isolate power at the breaker. Do not touch exposed wiring or open the equipment; contact a licensed electrician for sparking, arcing, or repeated breaker trips.";
   }
 
   if (lower.includes("light") && (lower.includes("buzz") || lower.includes("noise"))) {

@@ -365,14 +365,12 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "PWM dimming frequency drifting into unstable duty range at 100% or <15% load",
     ],
     diySteps: [
-      "Use Direct Auto-Fix below to reset the PWM driver state and cap brightness to a stable 80%.",
+      "Have a qualified technician inspect the LED driver and dimmer compatibility. Do not open the fixture while it is energized.",
       "Ensure the wall switch is a standard ON/OFF switch (remove rotary fan-style/triac dimmers).",
       "Test the bulb in a different holder to rule out a loose socket neutral.",
     ],
     safetyWarning: "Turn off the wall switch before removing hot LED bulbs from enclosed fixtures.",
     estimatedCostInr: [0, 850],
-    autoFixAction: "led_pwm_reset",
-    autoFixLabel: "Reset PWM Driver & Set Stable 80% Output",
   },
   {
     code: "LED-OVERHEAT",
@@ -389,13 +387,10 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Over-driven 12V/24V adapter supplying > 13.5V to LED strip",
     ],
     diySteps: [
-      "Apply Direct Auto-Fix to engage an 80% thermal brightness cap (cuts driver heat by ~30%).",
       "Move smart bulbs out of fully enclosed airtight globes or mount LED strips on aluminum profiles.",
     ],
     safetyWarning: "Sustained > 85°C heatsink temps rapidly degrade LED driver capacitors and can scorch plastic holders.",
     estimatedCostInr: [0, 600],
-    autoFixAction: "led_thermal_cap",
-    autoFixLabel: "Apply 80% Thermal Brightness Cap",
   },
   {
     code: "LED-SYNC",
@@ -411,13 +406,11 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Power brownout left the smart light MCU in a frozen state",
     ],
     diySteps: [
-      "Click Direct Auto-Fix to send a soft BLE re-sync & control register reset.",
+      "Use the device manufacturer's pairing and reset instructions; Scan2Fix does not send unverified BLE control commands.",
       "If still offline, toggle the physical wall switch ON-OFF 3 times (2s apart) to enter pairing mode.",
     ],
-    safetyWarning: "No high-voltage disassembly required — software/switch reset only.",
+    safetyWarning: "No high-voltage disassembly is required for this inspection.",
     estimatedCostInr: [0, 0],
-    autoFixAction: "led_ble_resync",
-    autoFixLabel: "Soft Re-Sync Smart Light & Clear State",
   },
   {
     code: "LED-GHOST",
@@ -434,10 +427,10 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Smart no-neutral switch leaking trickle current through the LED driver",
     ],
     diySteps: [
-      "Have an electrician verify Live/Neutral polarity at the wall switch with a neon tester.",
-      "Install a small X2 bypass capacitor (0.1 uF 275VAC) across the lamp holder if using a no-neutral smart switch.",
+      "Stop using the affected circuit and have a licensed electrician check the switch and fixture wiring.",
+      "Do not add components to a mains circuit or open the switchboard yourself.",
     ],
-    safetyWarning: "Switch off main MCB before inspecting switchboard wiring — reversed Live/Neutral means the lamp holder stays live even when OFF.",
+    safetyWarning: "Do not inspect switchboard wiring unless qualified. Reversed live and neutral wiring can leave a lamp holder energized when switched off.",
     estimatedCostInr: [250, 800],
   },
 
@@ -457,13 +450,11 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Low battery voltage causing radio TX power brownouts",
     ],
     diySteps: [
-      "Click Direct Auto-Fix to perform a clean GATT disconnect, link refresh, and channel re-negotiation.",
+      "Reconnect from the device manufacturer's app and check the signal range.",
       "Move within 3 meters of the device and away from running microwaves or USB 3.0 hubs.",
     ],
     safetyWarning: "Safe software-level Bluetooth link reset.",
     estimatedCostInr: [0, 0],
-    autoFixAction: "bt_gatt_refresh",
-    autoFixLabel: "Refresh BLE GATT Link & Flush Cache",
   },
   {
     code: "BT-BATT-LOW",
@@ -479,13 +470,11 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Aggressive continuous BLE advertising/polling interval draining cell",
     ],
     diySteps: [
-      "Click Direct Auto-Fix to switch the device/session into Low-Power Eco Poll Mode.",
+      "Review the manufacturer's power-saving settings; Scan2Fix does not change device settings without a verified protocol.",
       "Charge with a regulated 5V adapter (avoid fast-chargers on low-current BLE gadgets).",
     ],
     safetyWarning: "Never puncture or charge a swollen lithium-ion battery.",
     estimatedCostInr: [0, 1200],
-    autoFixAction: "bt_eco_mode",
-    autoFixLabel: "Enable Low-Power Eco Poll Mode",
   },
   {
     code: "BT-STALE",
@@ -501,13 +490,11 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Relay contact arc-welding from inductive motor/AC load",
     ],
     diySteps: [
-      "Click Direct Auto-Fix to send a soft reboot / relay reset frame over BLE/Serial.",
+      "Use the manufacturer's documented restart procedure after disconnecting any unsafe load.",
       "Do not plug >10A inductive loads (geyser/AC) into a 6A/10A smart plug.",
     ],
     safetyWarning: "Unplug high-wattage loads before resetting a warm smart plug.",
     estimatedCostInr: [0, 1100],
-    autoFixAction: "bt_soft_reboot",
-    autoFixLabel: "Send Soft Reboot & Clear Control Register",
   },
 
   // Air Conditioner
@@ -526,11 +513,10 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Moisture corrosion on sensor harness",
     ],
     diySteps: [
-      "Switch off mains MCB for 5 minutes and power-cycle the AC.",
-      "Open front filter panel and inspect the black copper-coil thermistor clip for loose wire or dust.",
-      "Clean air filters thoroughly before restarting.",
+      "Clean only the user-removable air filters, following the manufacturer's instructions.",
+      "If the error returns, arrange service for the sensor and wiring. Do not open the electrical compartment.",
     ],
-    safetyWarning: "Always switch off the wall MCB before opening the indoor cover.",
+    safetyWarning: "An error may involve internal wiring. Do not open the electrical compartment; use a qualified HVAC technician.",
     estimatedCostInr: [650, 1600],
   },
   {
@@ -570,8 +556,8 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Mains voltage outside 185V-265V operating window",
     ],
     diySteps: [
-      "Check stabilizer output voltage (should be 220V-240V).",
-      "Visually inspect the inter-unit cable for rodent bites or loose terminal screws (with MCB OFF).",
+      "Record the displayed error code and check the manufacturer's user manual.",
+      "Have a qualified HVAC technician inspect the inter-unit wiring and inverter electronics.",
     ],
     safetyWarning: "Outdoor inverter PCBs hold 320V DC on bulk capacitors for 10 minutes after power off.",
     estimatedCostInr: [1200, 6500],
@@ -592,11 +578,10 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Compressor winding resistance out of spec",
     ],
     diySteps: [
-      "Unplug fridge for 12 hours with doors open to clear any hidden frost lock.",
-      "Vacuum dust off rear condenser coils and ensure 10 cm wall clearance.",
-      "Check if PTC relay rattles when gently shaken (broken ceramic disc).",
+      "Check that the refrigerator has ventilation clearance specified by its manufacturer.",
+      "If the clicking or cooling problem continues, arrange service. Do not open the compressor compartment.",
     ],
-    safetyWarning: "Unplug from mains before inspecting rear compressor compartment.",
+    safetyWarning: "The compressor compartment contains mains wiring and components. Do not open it; use a qualified appliance technician.",
     estimatedCostInr: [850, 3800],
   },
   {
@@ -637,7 +622,7 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
     ],
     diySteps: [
       "Shine a flashlight closely at the dark screen while audio plays: if you see a faint picture, the LED backlight strips need replacement.",
-      "Unplug TV for 10 minutes, hold physical power button for 30 seconds to discharge PSU, and retry.",
+      "If the picture remains dark, leave the chassis closed and arrange qualified TV service.",
     ],
     safetyWarning: "TV power boards carry lethal 400V DC even when unplugged. Do not touch exposed heatsinks.",
     estimatedCostInr: [1800, 5500],
@@ -765,8 +750,8 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Faulty charging MOSFET / low float charge voltage (< 13.4V)",
     ],
     diySteps: [
-      "Check battery electrolyte floats — top up ONLY with distilled water (never tap water or acid).",
-      "Clean white sulfate crust off battery terminals with warm water and apply petroleum jelly.",
+      "Stop using the inverter if the battery is swollen, leaking, unusually hot, or producing an unusual odor.",
+      "Have a qualified battery technician inspect electrolyte level, terminals, and charging behavior.",
     ],
     safetyWarning: "Lead-acid batteries emit hydrogen gas and carry high short-circuit current. Avoid sparks and metal tools across terminals.",
     estimatedCostInr: [600, 14500],
@@ -792,8 +777,6 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
     ],
     safetyWarning: "Allow engine to cool completely before inspecting ignition components.",
     estimatedCostInr: [1800, 7500],
-    autoFixAction: "obd_clear_dtc",
-    autoFixLabel: "Clear Stored OBD-II DTC (After Repair)",
   },
   {
     code: "P0562",
@@ -832,13 +815,11 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Moisture ingress inside junction box",
     ],
     diySteps: [
-      "Unplug the appliance immediately and test the wall socket with a 3-pin socket tester.",
-      "Verify the home distribution board has a working 30 mA RCCB.",
+      "Stop using the appliance. Do not touch its casing or plug if either may be wet, hot, or energized.",
+      "Have a licensed electrician test the appliance insulation, protective earth, and residual-current protection.",
     ],
-    safetyWarning: "CRITICAL SHOCK HAZARD: Do not touch metallic surfaces of this appliance while plugged in until repaired.",
+    safetyWarning: "CRITICAL SHOCK HAZARD: Stop use and keep people away. Do not touch the appliance or attempt a socket test; contact a licensed electrician.",
     estimatedCostInr: [500, 2500],
-    autoFixAction: "plug_power_cycle",
-    autoFixLabel: "Trigger Smart Plug Safety Cutoff",
   },
   {
     code: "EL-PF",
@@ -857,7 +838,7 @@ export const FAULT_CODE_DATABASE: FaultCode[] = [
       "Inspect power plug and socket for warmth or scorch marks.",
       "Have a technician measure run-capacitor capacitance (uF) against its label rating.",
     ],
-    safetyWarning: "Discharge motor capacitors through a bleed resistor before testing.",
+    safetyWarning: "Do not open equipment or handle capacitors. Capacitors can retain a dangerous charge after power is removed.",
     estimatedCostInr: [450, 1800],
   },
   {
@@ -895,8 +876,8 @@ export function getDefaultChecklist(category: ApplianceCategory): ChecklistItem[
     {
       id: "chk-earth",
       subsystemId: "safety",
-      label: "3-pin earthing & no chassis tingle test",
-      hint: "Verify grounded socket is used (where applicable) and no static/tingle is felt.",
+      label: "Grounded outlet used and no prior shock or tingling reported",
+      hint: "Do not touch the appliance to test it. If anyone has felt a shock or tingling, stop using it and contact a licensed electrician.",
       status: "unchecked",
     },
     {
@@ -969,7 +950,7 @@ export function getDefaultChecklist(category: ApplianceCategory): ChecklistItem[
         id: "chk-fr-gasket",
         subsystemId: "physical",
         label: "Door magnetic gasket seal tight (paper-slip test)",
-        hint: "Close door on a sheet of paper — it should resist pulling out smoothly.",
+        hint: "Close the door on a sheet of paper. It should resist pulling out smoothly.",
         status: "unchecked",
       },
       {
@@ -1102,7 +1083,7 @@ export const SIMULATOR_PRESETS: SimulatorPreset[] = [
     id: "light-flicker",
     label: "Smart RGBW LED Bulb (Flicker & Overheat)",
     category: "lighting",
-    description: "Smart Wi-Fi/BLE 12W bulb with 26% PWM flicker, 84°C heatsink heat, and direct auto-fixable driver faults.",
+    description: "Simulator scenario: smart bulb with generated flicker and temperature readings. Not measured hardware data.",
     defaultAppliance: {
       name: "Living Room Smart RGBW Bulb",
       category: "lighting",
@@ -1144,7 +1125,7 @@ export const SIMULATOR_PRESETS: SimulatorPreset[] = [
     id: "bt-device-issue",
     label: "BLE Smart Plug / Wearable (Latency & Battery)",
     category: "smart_bt",
-    description: "Bluetooth smart device showing 780 ms GATT lag, 16% battery charge, and frozen control register (all auto-fixable).",
+    description: "Simulator scenario: Bluetooth device with generated connection-latency and battery readings. Not measured hardware data.",
     defaultAppliance: {
       name: "Smart BLE Energy Plug & Sensor",
       category: "smart_bt",
