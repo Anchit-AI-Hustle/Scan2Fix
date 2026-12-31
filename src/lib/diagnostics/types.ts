@@ -1,4 +1,6 @@
 export type ApplianceCategory =
+  | "lighting"
+  | "smart_bt"
   | "ac"
   | "fridge"
   | "tv"
@@ -18,6 +20,39 @@ export type MetricStatus = "pass" | "warn" | "fail" | "unsupported";
 export type SeverityLevel = "critical" | "high" | "medium" | "low";
 
 export type ChecklistStatus = "unchecked" | "ok" | "issue";
+
+export type DirectFixActionId =
+  | "led_pwm_reset"
+  | "led_thermal_cap"
+  | "led_ble_resync"
+  | "bt_gatt_refresh"
+  | "bt_eco_mode"
+  | "bt_soft_reboot"
+  | "plug_power_cycle"
+  | "obd_clear_dtc";
+
+export interface BleDeviceProfile {
+  name: string;
+  id: string;
+  manufacturer?: string;
+  model?: string;
+  firmware?: string;
+  batteryPct?: number | null;
+  handshakeMs: number;
+  services: string[];
+  writableCharacteristics: number;
+  connectedAt: string;
+}
+
+export interface DirectFixResult {
+  actionId: DirectFixActionId;
+  faultCode: string;
+  label: string;
+  ok: boolean;
+  summary: string;
+  commandSent: string;
+  timestamp: string;
+}
 
 export interface ApplianceProfile {
   id: string;
@@ -59,7 +94,7 @@ export interface SensorReading {
 
 export interface FaultCode {
   code: string;
-  source: "telemetry" | "manual" | "blink" | "obd";
+  source: "telemetry" | "manual" | "blink" | "obd" | "ble";
   applianceCategory: ApplianceCategory | "universal";
   brands: string[];
   title: string;
@@ -70,6 +105,8 @@ export interface FaultCode {
   diySteps: string[];
   safetyWarning: string;
   estimatedCostInr: [number, number];
+  autoFixAction?: DirectFixActionId;
+  autoFixLabel?: string;
 }
 
 export interface SubsystemScore {
@@ -122,6 +159,8 @@ export interface RepairItem {
   severity: SeverityLevel;
   estimatedCostInr: [number, number];
   diyPossible: boolean;
+  autoFixAction?: DirectFixActionId;
+  autoFixLabel?: string;
   safetyWarning: string;
   steps: string[];
   priorityScore: number;

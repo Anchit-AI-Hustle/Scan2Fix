@@ -24,15 +24,30 @@ export function evaluateMetricStatus(
 ): MetricStatus {
   if (value === null || Number.isNaN(value)) return "unsupported";
 
-  // Cars use 12V-14.6V DC on V_AC/V_BATT rather than 230V AC mains
+  // Cars use 12V-14.6V DC on V_AC
   if (category === "car" && def.id === "V_AC") {
     if (value >= 13.2 && value <= 14.6) return "pass";
     if (value >= 12.2 && value <= 15.0) return "warn";
     return "fail";
   }
 
-  // TVs and geysers have no rotating motor (RPM = 0 is normal)
-  if ((category === "tv" || category === "geyser") && def.id === "RPM" && value === 0) {
+  // Smart / Bluetooth devices often run on 5V USB or 3.7V-12V DC
+  if (category === "smart_bt" && def.id === "V_AC" && value <= 24) {
+    if (value >= 4.7 && value <= 5.3) return "pass";
+    if (value >= 11.5 && value <= 12.6) return "pass";
+    if (value >= 3.5 && value <= 14.0) return "warn";
+    return "fail";
+  }
+
+  // Non-motor appliances have RPM = 0 normally
+  if (
+    (category === "tv" ||
+      category === "geyser" ||
+      category === "lighting" ||
+      category === "smart_bt") &&
+    def.id === "RPM" &&
+    value === 0
+  ) {
     return "pass";
   }
 
@@ -51,6 +66,7 @@ export function getGradeFromScore(score: number): DiagnosticReport["grade"] {
 }
 
 export function formatInrRange(range: [number, number]): string {
+  if (range[0] === 0 && range[1] === 0) return "₹0 (Direct Auto-Fix)";
   const fmt = (n: number) => `₹${n.toLocaleString("en-IN")}`;
   return `${fmt(range[0])} – ${fmt(range[1])}`;
 }
@@ -87,7 +103,7 @@ export function lookupFaultCode(
       "Component wear specific to this model",
     ],
     diySteps: [
-      "Power-cycle the appliance at the wall switch for 5 minutes and observe if the code returns.",
+      "Power-cycle the device at the wall switch for 5 minutes and observe if the code returns.",
       "Check the service label on the rear/inside panel for this exact code.",
       "Run a live power & earth-leakage telemetry scan to rule out supply issues.",
     ],
@@ -119,11 +135,11 @@ export function computeDiagnosticReport(params: {
     acoustic,
   } = params;
 
-  // Auto-detect universal electrical faults from telemetry if not already listed
   const mergedFaults: FaultCode[] = [...activeFaults];
   const hasCode = (c: string) =>
     mergedFaults.some((f) => f.code.toUpperCase() === c.toUpperCase());
 
+  // Auto-detect universal electrical, smart lighting, and BLE telemetry anomalies
   const leak = sensors["I_LEAK"]?.value;
   if (leak !== null && leak !== undefined && leak > 10 && !hasCode("EL-LEAK")) {
     mergedFaults.push(lookupFaultCode("EL-LEAK", applianceCategory));
@@ -135,6 +151,7 @@ export function computeDiagnosticReport(params: {
   const vac = sensors["V_AC"]?.value;
   if (
     applianceCategory !== "car" &&
+    applianceCategory !== "smart_bt" &&
     vac !== null &&
     vac !== undefined &&
     vac < 198 &&
@@ -142,34 +159,69 @@ export function computeDiagnosticReport(params: {
   ) {
     mergedFaults.push(lookupFaultCode("EL-UV", applianceCategory));
   }
+  const flicker = sensors["FLICKER"]?.value;
+  if (
+    flicker !== null &&
+    flicker !== undefined &&
+    flicker > 18 &&
+    !hasCode("LED-FLICKER")
+  ) {
+    mergedFaults.push(lookupFaultCode("LED-FLICKER", "lighting"));
+  }
+  const tempInt = sensors["TEMP_INT"]?.value;
+  if (
+    applianceCategory === "lighting" &&
+    tempInt !== null &&
+    tempInt !== undefined &&
+    tempInt > 78 &&
+    !hasCode("LED-OVERHEAT")
+  ) {
+    mergedFaults.push(lookupFaultCode("LED-OVERHEAT", "lighting"));
+  }
+  const bleLat = sensors["BLE_LAT"]?.value;
+  if (
+    bleLat !== null &&
+    bleLat !== undefined &&
+    bleLat > 650 &&
+    !hasCode("BT-DROP")
+  ) {
+    mergedFaults.push(lookupFaultCode("BT-DROP", "smart_bt"));
+  }
+  const battPct = sensors["BATT_PCT"]?.value;
+  if (
+    battPct !== null &&
+    battPct !== undefined &&
+    battPct < 20 &&
+    !hasCode("BT-BATT-LOW")
+  ) {
+    mergedFaults.push(lookupFaultCode("BT-BATT-LOW", "smart_bt"));
+  }
 
   // Score all 8 subsystems (0 - 100)
   const subsystems: SubsystemScore[] = SUBSYSTEM_DEFINITIONS.map((sub) => {
     let score = 100;
     const deductions: string[] = [];
 
-    // Telemetry deductions
     TELEMETRY_METRICS.filter((m) => m.subsystemId === sub.id).forEach((m) => {
       const reading = sensors[m.id];
       if (!reading || !reading.supported) return;
       if (reading.status === "warn") {
-        score -= 12;
+        score -= 10;
         deductions.push(`${m.name}: ${reading.value} ${m.unit} (borderline)`);
       } else if (reading.status === "fail") {
-        score -= 26;
+        score -= 22;
         deductions.push(`${m.name}: ${reading.value} ${m.unit} (out of bounds)`);
       }
     });
 
-    // Fault code deductions
     mergedFaults
       .filter((f) => f.subsystemId === sub.id)
       .forEach((f) => {
         const penalty =
           f.severity === "critical"
-            ? 38
+            ? 36
             : f.severity === "high"
-            ? 24
+            ? 22
             : f.severity === "medium"
             ? 14
             : 8;
@@ -177,7 +229,7 @@ export function computeDiagnosticReport(params: {
         deductions.push(`Fault ${f.code}: ${f.title}`);
       });
 
-    // Checklist deductions — NEVER penalize "ok" or "unchecked" items
+    // NEVER penalize "ok" or "unchecked" items
     checklist
       .filter((c) => c.subsystemId === sub.id && c.status === "issue")
       .forEach((c) => {
@@ -185,7 +237,6 @@ export function computeDiagnosticReport(params: {
         deductions.push(`Inspection issue: ${c.label}`);
       });
 
-    // Acoustic deductions
     if (sub.id === "acoustic" && acoustic && acoustic.verdict !== "normal") {
       const penalty = acoustic.verdict === "rattle" ? 24 : 15;
       score -= penalty;
@@ -221,16 +272,18 @@ export function computeDiagnosticReport(params: {
   const hasCriticalSafety = mergedFaults.some(
     (f) => f.severity === "critical" || f.subsystemId === "safety"
   );
+  const autoFixableCount = mergedFaults.filter((f) => Boolean(f.autoFixAction)).length;
 
   const verdict = hasCriticalSafety
-    ? "Safety Hazard Detected — Unplug and Inspect Immediately"
+    ? "Safety Hazard Detected — Unplug / Isolate Immediately"
     : overallScore >= 85
-    ? "Healthy Electrical & Mechanical Operation"
+    ? "Healthy Electrical, Smart & Mechanical Operation"
+    : autoFixableCount > 0
+    ? `${autoFixableCount} Issue(s) Auto-Fixable Directly — Review & Apply Fix`
     : overallScore >= 65
     ? "Service Recommended — Minor Efficiency or Wear Issues"
     : "Action Required — Active Faults Impacting Performance";
 
-  // Build prioritized repair queue
   const repairs: RepairItem[] = mergedFaults
     .map((f, idx) => {
       const sevWeight =
@@ -248,15 +301,18 @@ export function computeDiagnosticReport(params: {
         subsystemId: f.subsystemId,
         severity: f.severity,
         estimatedCostInr: f.estimatedCostInr,
-        diyPossible: f.severity !== "critical" && f.estimatedCostInr[0] <= 1200,
+        diyPossible:
+          Boolean(f.autoFixAction) ||
+          (f.severity !== "critical" && f.estimatedCostInr[0] <= 1200),
+        autoFixAction: f.autoFixAction,
+        autoFixLabel: f.autoFixLabel,
         safetyWarning: f.safetyWarning,
         steps: f.diySteps,
-        priorityScore: sevWeight,
+        priorityScore: sevWeight + (f.autoFixAction ? 10 : 0),
       };
     })
     .sort((a, b) => b.priorityScore - a.priorityScore);
 
-  // Add checklist-flagged repairs
   checklist
     .filter((c) => c.status === "issue")
     .forEach((c) => {
@@ -278,7 +334,7 @@ export function computeDiagnosticReport(params: {
   const readinessChecks = [
     {
       id: "rd-mains",
-      name: "Mains / Supply Stability",
+      name: "Power / Supply Stability",
       supported: sensors["V_AC"]?.supported ?? false,
       complete: sensors["V_AC"]?.status === "pass",
       detail:
@@ -297,13 +353,27 @@ export function computeDiagnosticReport(params: {
           : "Not probed",
     },
     {
-      id: "rd-pf",
-      name: "Power Factor & Efficiency",
-      supported: sensors["PF"]?.supported ?? false,
-      complete: sensors["PF"]?.status === "pass",
+      id: "rd-flicker",
+      name: "LED PWM Flicker & Driver Health",
+      supported: sensors["FLICKER"]?.supported ?? false,
+      complete: sensors["FLICKER"]?.status === "pass",
       detail:
-        sensors["PF"]?.value !== null && sensors["PF"]?.value !== undefined
-          ? `PF ${sensors["PF"].value}`
+        sensors["FLICKER"]?.value !== null &&
+        sensors["FLICKER"]?.value !== undefined
+          ? `${sensors["FLICKER"].value}% modulation`
+          : "N/A",
+    },
+    {
+      id: "rd-ble",
+      name: "BLE / Wireless Link & Battery",
+      supported: sensors["BLE_LAT"]?.supported ?? false,
+      complete:
+        sensors["BLE_LAT"]?.status === "pass" &&
+        sensors["BATT_PCT"]?.status !== "fail",
+      detail:
+        sensors["BLE_LAT"]?.value !== null &&
+        sensors["BLE_LAT"]?.value !== undefined
+          ? `${sensors["BLE_LAT"].value} ms | ${sensors["BATT_PCT"]?.value ?? "--"}% batt`
           : "Not probed",
     },
     {
@@ -316,13 +386,6 @@ export function computeDiagnosticReport(params: {
         sensors["TEMP_INT"]?.value !== undefined
           ? `${sensors["TEMP_INT"].value} °C`
           : "Not probed",
-    },
-    {
-      id: "rd-acoustic",
-      name: "Acoustic / Vibration Signature",
-      supported: acoustic !== null,
-      complete: acoustic !== null && acoustic.verdict === "normal",
-      detail: acoustic ? `${acoustic.verdict.toUpperCase()} (${acoustic.peakHz} Hz)` : "Optional mic test",
     },
     {
       id: "rd-checklist",

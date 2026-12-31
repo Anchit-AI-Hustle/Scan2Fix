@@ -3,9 +3,11 @@
 import React from "react";
 import {
   BatteryCharging,
+  Bluetooth,
   Car,
   Cpu,
   Flame,
+  Lightbulb,
   Microwave,
   Refrigerator,
   Tv,
@@ -22,6 +24,10 @@ export function ApplianceIcon({
   className?: string;
 }) {
   switch (category) {
+    case "lighting":
+      return <Lightbulb className={className} />;
+    case "smart_bt":
+      return <Bluetooth className={className} />;
     case "ac":
       return <Wind className={className} />;
     case "fridge":

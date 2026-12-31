@@ -78,10 +78,10 @@ export default function CommandCenterPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-              Select Any Electrical Appliance or Vehicle
+              Select Any Smart Light, Bluetooth Device, Appliance or Vehicle
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              One universal diagnostic scanner for AC, Fridge, TV, Washer, Microwave, Geyser, Inverter, Car OBD-II, or any custom device.
+              One universal diagnostic &amp; direct auto-fix scanner for Smart Lights, BLE/IoT Devices, AC, Fridge, TV, Washer, Microwave, Geyser, Inverter, Car OBD-II, or anything electrical.
             </p>
           </div>
           <Link
@@ -92,7 +92,7 @@ export default function CommandCenterPage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
+        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-11 gap-2">
           {APPLIANCE_CATEGORIES.map((cat) => {
             const active = activeAppliance.category === cat.id;
             return (
