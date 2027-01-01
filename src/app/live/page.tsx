@@ -17,12 +17,14 @@ import { useScan2Fix } from "@/context/Scan2FixContext";
 
 export default function LiveTelemetryPage() {
   const {
+    connectionStatus,
     activeAppliance,
     report,
     liveSeries,
     isStreaming,
     toggleStreaming,
     clearLiveSeries,
+    useSimulator: activateSimulator,
   } = useScan2Fix();
 
   const handleExportCsv = () => {
@@ -57,23 +59,37 @@ export default function LiveTelemetryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleStreaming}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs"
-          >
-            {isStreaming ? (
-              <>
-                <Pause className="w-3.5 h-3.5" />
-                Pause Stream
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5" />
-                Resume Stream
-              </>
-            )}
-          </button>
+          {connectionStatus !== "connected" ? (
+            <button
+              type="button"
+              onClick={() => {
+                activateSimulator();
+                if (!isStreaming) toggleStreaming();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs"
+            >
+              <Play className="w-3.5 h-3.5" />
+              Start Simulator Stream
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={toggleStreaming}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs"
+            >
+              {isStreaming ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" />
+                  Pause Stream
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" />
+                  Resume Stream
+                </>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -95,6 +111,14 @@ export default function LiveTelemetryPage() {
           </button>
         </div>
       </div>
+
+      {connectionStatus !== "connected" && liveSeries.length === 0 && (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3">
+          <span>
+            No live hardware probe or simulator is streaming yet. Connect a USB Serial/BLE probe on Setup or start the demo simulator stream to view live waveforms.
+          </span>
+        </div>
+      )}
 
       {/* Live Numeric Readouts */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

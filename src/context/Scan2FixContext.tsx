@@ -203,6 +203,7 @@ interface Scan2FixContextValue {
   removeAppliance: (id: string) => Promise<void>;
   connectBle: () => Promise<void>;
   connectSerial: () => Promise<void>;
+  clearConnectionError: () => void;
   useSimulator: () => void;
   runFullScan: () => Promise<void>;
   resolveRepairItem: (repair: RepairItem) => VerifiedFixRecord;
@@ -732,27 +733,8 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
       );
       return;
     }
-    setActivePresetId(preset.id);
-    setMetricOverrides({});
-    const frame = generateSimulatedFrame(preset, activeAppliance.category, 1);
-    setSensors(frame.sensors);
-    setActiveFaults(preset.faultCodes.map((code) => lookupFaultCode(code, preset.category)));
-    setAcoustic({
-      timestamp: Date.now(),
-      peakHz: preset.acousticPeakHz,
-      rmsDb: preset.acousticRmsDb,
-      anomalyScore: preset.acousticVerdict === "normal" ? 12 : 64,
-      verdict: preset.acousticVerdict,
-      notes: `Simulated ${preset.acousticVerdict} signature for demo only.`,
-    });
-    setTransportType("simulator");
-    setConnectionStatus("connected");
-    setConnectionError(null);
-    setBleProfile(null);
-    setDeviceName("Scan2Fix Simulator");
-    setProtocol(`Simulator preset: ${preset.label}`);
-    setLiveSeries([]);
-  }, [activeAppliance.category, activeAppliance.name]);
+    selectPreset(preset.id);
+  }, [activeAppliance.category, activeAppliance.name, selectPreset]);
 
   const runFullScan = useCallback(async () => {
     if (isScanning) return;
@@ -1135,12 +1117,34 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
 
   const setChecklistStatus = useCallback(
     (itemId: string, status: ChecklistStatus) => {
-      setChecklist((prev) =>
-        prev.map((item) => (item.id === itemId ? { ...item, status } : item))
+      const nextChecklist = checklistRef.current.map((item) =>
+        item.id === itemId ? { ...item, status } : item
       );
+      checklistRef.current = nextChecklist;
+      setChecklist(nextChecklist);
+
+      const deviceKey = activePresetId
+        ? `preset:${activePresetId}`
+        : `app:${activeAppliance.id}`;
+      const existing = loadAllDeviceFixes()[deviceKey];
+      const checklistStatuses: Record<string, ChecklistStatus> = {};
+      nextChecklist.forEach((c) => {
+        checklistStatuses[c.id] = c.status;
+      });
+      saveDeviceFixes(deviceKey, {
+        resolvedCodes: existing?.resolvedCodes ?? [],
+        metricOverrides: existing?.metricOverrides ?? metricOverridesRef.current,
+        acoustic: existing?.acoustic ?? acousticRef.current,
+        checklistStatuses,
+        fixHistory: existing?.fixHistory ?? fixHistoryRef.current,
+      });
     },
-    []
+    [activePresetId, activeAppliance.id]
   );
+
+  const clearConnectionError = useCallback(() => {
+    setConnectionError(null);
+  }, []);
 
   const runMicCheck = useCallback(async () => {
     setIsMicChecking(true);
@@ -1248,6 +1252,7 @@ export function Scan2FixProvider({ children }: { children: React.ReactNode }) {
         removeAppliance,
         connectBle,
         connectSerial,
+        clearConnectionError,
         useSimulator,
         runFullScan,
         resolveRepairItem,

@@ -200,14 +200,18 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     }
 
     if ("speechSynthesis" in window) {
-      const utterance = new SpeechSynthesisUtterance(text);
-      const voices = window.speechSynthesis.getVoices();
-      utterance.voice =
-        voices.find((voice) => /^en/i.test(voice.lang) && /natural|google|samantha/i.test(voice.name)) ??
-        voices.find((voice) => /^en/i.test(voice.lang)) ??
-        null;
-      utterance.rate = 1;
-      window.speechSynthesis.speak(utterance);
+      await new Promise<void>((resolve) => {
+        const utterance = new SpeechSynthesisUtterance(text);
+        const voices = window.speechSynthesis.getVoices();
+        utterance.voice =
+          voices.find((voice) => /^en/i.test(voice.lang) && /natural|google|samantha/i.test(voice.name)) ??
+          voices.find((voice) => /^en/i.test(voice.lang)) ??
+          null;
+        utterance.rate = 1;
+        utterance.onend = () => resolve();
+        utterance.onerror = () => resolve();
+        window.speechSynthesis.speak(utterance);
+      });
     }
   }, [muted, stopSpeaking]);
 

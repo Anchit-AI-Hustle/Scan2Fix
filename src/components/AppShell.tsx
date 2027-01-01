@@ -15,6 +15,7 @@ import {
   Zap,
   MessageCircle,
   AlertTriangle,
+  X,
 } from "lucide-react";
 import { useScan2Fix } from "@/context/Scan2FixContext";
 import { SIMULATOR_PRESETS } from "@/lib/diagnostics/catalog";
@@ -42,6 +43,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     report,
     selectPreset,
     connectBle,
+    clearConnectionError,
   } = useScan2Fix();
 
   useEffect(() => {
@@ -215,9 +217,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Page Body */}
         <main className="flex-1 px-4 sm:px-6 py-6 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
           {connectionError && (
-            <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <span>{connectionError}</span>
+            <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>{connectionError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={clearConnectionError}
+                aria-label="Dismiss notice"
+                className="text-amber-300/80 hover:text-amber-100 p-0.5 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           )}
           {children}

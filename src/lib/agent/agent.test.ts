@@ -69,4 +69,15 @@ describe("agent prompt engine", () => {
     expect(result.text).toContain("Living Room AC");
     expect(result.suggestedPrompts.length).toBeGreaterThanOrEqual(3);
   });
+
+  it("answers specific fault codes and non-lighting device symptoms accurately", () => {
+    const e4 = deterministicAgentResponse(null, "What does fault E4 mean?");
+    expect(e4.text).toContain("E4");
+    expect(e4.text).toContain("Likely Causes");
+    expect(e4.suggestedPrompts.length).toBeGreaterThanOrEqual(3);
+
+    const fridge = deterministicAgentResponse(null, "Why is my fridge clicking every 10 minutes?");
+    expect(fridge.text).toContain("PTC starter relay");
+    expect(fridge.suggestedPrompts.length).toBeGreaterThanOrEqual(3);
+  });
 });

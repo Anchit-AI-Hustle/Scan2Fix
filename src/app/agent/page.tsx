@@ -325,6 +325,100 @@ export default function AgentPage() {
     callProcessingRef.current = false;
     callSpeechDetectedRef.current = false;
     callConversationRef.current = [];
+
+    // 1. Prefer native browser SpeechRecognition for zero-key live hands-free Call Mode
+    const SpeechRecognitionCtor =
+      (window as unknown as Record<string, unknown>).SpeechRecognition ||
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+    if (typeof SpeechRecognitionCtor === "function") {
+      const listenOnce = () => {
+        if (!callActiveRef.current) return;
+        const recognition = new (SpeechRecognitionCtor as new () => {
+          continuous: boolean;
+          interimResults: boolean;
+          lang: string;
+          onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
+          onend: (() => void) | null;
+          onerror: ((ev: { error?: string }) => void) | null;
+          start: () => void;
+          stop: () => void;
+          abort: () => void;
+        })();
+        recognition.continuous = false;
+        recognition.interimResults = true;
+        recognition.lang = "en-IN";
+        liveTranscriptRef.current = "";
+        setLiveTranscript("");
+        setCallState("Listening");
+
+        recognition.onresult = (event) => {
+          const transcript = Array.from(event.results)
+            .map((r) => r[0]?.transcript ?? "")
+            .join("")
+            .trim();
+          liveTranscriptRef.current = transcript;
+          setLiveTranscript(transcript);
+        };
+
+        recognition.onerror = (event) => {
+          if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+            setPermissionError("Microphone permission was denied.");
+            callActiveRef.current = false;
+            setCallState("Error");
+          }
+        };
+
+        recognition.onend = () => {
+          recognitionRef.current = null;
+          const heard = liveTranscriptRef.current.trim();
+          liveTranscriptRef.current = "";
+          setLiveTranscript("");
+          if (!callActiveRef.current) return;
+          if (!heard) {
+            window.setTimeout(() => {
+              if (callActiveRef.current && !callProcessingRef.current) listenOnce();
+            }, 300);
+            return;
+          }
+          callProcessingRef.current = true;
+          setCallState("Thinking");
+          pendingCallTurnRef.current = (async () => {
+            try {
+              callConversationRef.current.push(`You: ${heard}`);
+              const result = await sendMessage(heard, "call", undefined, false);
+              callConversationRef.current.push(`Agent: ${result.text}`);
+              if (callActiveRef.current) {
+                setCallState("Speaking");
+                await speak(result.text);
+              }
+            } catch (caught) {
+              setPermissionError(
+                caught instanceof Error ? caught.message : "The agent request failed."
+              );
+            } finally {
+              callProcessingRef.current = false;
+              if (callActiveRef.current) {
+                listenOnce();
+              }
+            }
+          })();
+        };
+
+        try {
+          recognitionRef.current = recognition;
+          recognition.start();
+        } catch {
+          recognitionRef.current = null;
+          setPermissionError("Could not start live speech recognition.");
+          callActiveRef.current = false;
+          setCallState("Error");
+        }
+      };
+
+      listenOnce();
+      return;
+    }
+
     try {
       if (!navigator.mediaDevices?.getUserMedia || !("MediaRecorder" in window) || !window.AudioContext) {
         throw new Error("Live call audio is not supported in this browser. Use Talk mode instead.");

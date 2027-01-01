@@ -301,6 +301,9 @@ export default function UniversalScannerPage() {
             onChange={(e) => selectPreset(e.target.value)}
             className="min-w-0 flex-1 md:flex-none rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
           >
+            <option value="" disabled>
+              Select a simulator scenario...
+            </option>
             {SIMULATOR_PRESETS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
@@ -454,6 +457,16 @@ export default function UniversalScannerPage() {
                     {fault.title}
                   </div>
                   <div className="text-[11px] text-slate-400">{fault.symptoms}</div>
+                  <div className="no-print pt-1">
+                    <button
+                      type="button"
+                      onClick={() => removeFault(fault.code)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Mark Fixed &amp; Verify
+                    </button>
+                  </div>
 
                 </div>
               ))}
