@@ -4,7 +4,6 @@ import React from "react";
 import Link from "next/link";
 import {
   Activity,
-  AlertTriangle,
   ArrowRight,
   Bluetooth,
   CheckCircle2,
@@ -23,7 +22,6 @@ export default function CommandCenterPage() {
   const {
     activeAppliance,
     report,
-    connectionError,
     selectCategory,
     connectBle,
     connectSerial,
@@ -113,13 +111,6 @@ export default function CommandCenterPage() {
           })}
         </div>
       </section>
-
-      {connectionError && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>{connectionError}</span>
-        </div>
-      )}
 
       {/* Hero Health Score + Action Card */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 flex flex-col lg:flex-row items-center justify-between gap-6">
